@@ -15,6 +15,7 @@ interface Product {
   description?: string | null;
   category_id?: number | null;
   stock_quantity: number;
+  image_url?: string | null;
 }
 
 interface Category {
@@ -149,6 +150,7 @@ function App() {
   const [productName, setProductName] = useState("");
   const [productPrice, setProductPrice] = useState("");
   const [productDescription, setProductDescription] = useState("");
+  const [productImageUrl, setProductImageUrl] = useState("");
   const [productCategory, setProductCategory] = useState("");
   const [productStock, setProductStock] = useState("20");
   const [adminError, setAdminError] = useState("");
@@ -798,6 +800,7 @@ function App() {
     setProductName("");
     setProductPrice("");
     setProductDescription("");
+    setProductImageUrl("");
     setProductCategory("");
     setProductStock("20");
     setAdminError("");
@@ -839,6 +842,7 @@ function App() {
       name: productName.trim(),
       price: Number(productPrice),
       description: productDescription.trim() || null,
+      image_url: productImageUrl.trim() || null,
       category_id: productCategory
         ? Number(productCategory)
         : null,
@@ -1021,6 +1025,7 @@ function App() {
     setProductName(product.name);
     setProductPrice(String(product.price));
     setProductDescription(product.description || "");
+    setProductImageUrl(product.image_url || "");
     setProductCategory(
       product.category_id ? String(product.category_id) : ""
     );
@@ -1501,6 +1506,15 @@ function App() {
                 placeholder="Enter product description"
                 value={productDescription}
                 onChange={(e) => setProductDescription(e.target.value)}
+                maxLength={500}
+              />
+
+              <label>Product Image URL</label>
+              <input
+                type="url"
+                placeholder="Paste product image URL"
+                value={productImageUrl}
+                onChange={(e) => setProductImageUrl(e.target.value)}
                 maxLength={500}
               />
 
@@ -2106,7 +2120,22 @@ function App() {
                       className="product-card"
                       key={product.id}
                     >
-                      <div className="product-image">🛍️</div>
+                      <div className="product-image">
+                        {product.image_url ? (
+                          <img
+                            src={product.image_url}
+                            alt={product.name}
+                            loading="lazy"
+                            onError={(event) => {
+                              event.currentTarget.style.display = "none";
+                            }}
+                          />
+                        ) : (
+                          <span className="image-placeholder">
+                            {product.name}
+                          </span>
+                        )}
+                      </div>
 
                       <h3>{product.name}</h3>
 

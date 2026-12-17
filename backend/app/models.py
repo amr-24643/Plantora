@@ -6,7 +6,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     UniqueConstraint,
-    DateTime
+    DateTime,
 )
 from sqlalchemy.sql import func
 
@@ -27,18 +27,19 @@ class Product(Base):
     name = Column(String(100), nullable=False)
     price = Column(Float, nullable=False)
     description = Column(String(500), nullable=True)
+    image_url = Column(String(500), nullable=True)
 
     stock_quantity = Column(
         Integer,
         nullable=False,
         default=20,
-        server_default="20"
+        server_default="20",
     )
 
     category_id = Column(
         Integer,
         ForeignKey("categories.id"),
-        nullable=True
+        nullable=True,
     )
 
 
@@ -61,7 +62,7 @@ class Cart(Base):
         Integer,
         ForeignKey("users.id"),
         unique=True,
-        nullable=False
+        nullable=False,
     )
 
 
@@ -73,13 +74,13 @@ class CartItem(Base):
     cart_id = Column(
         Integer,
         ForeignKey("carts.id"),
-        nullable=False
+        nullable=False,
     )
 
     product_id = Column(
         Integer,
         ForeignKey("products.id"),
-        nullable=False
+        nullable=False,
     )
 
     quantity = Column(Integer, default=1, nullable=False)
@@ -88,7 +89,7 @@ class CartItem(Base):
         UniqueConstraint(
             "cart_id",
             "product_id",
-            name="unique_cart_product"
+            name="unique_cart_product",
         ),
     )
 
@@ -101,7 +102,7 @@ class Order(Base):
     user_id = Column(
         Integer,
         ForeignKey("users.id"),
-        nullable=False
+        nullable=False,
     )
 
     total_amount = Column(Float, nullable=False)
@@ -110,7 +111,7 @@ class Order(Base):
     created_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
-        nullable=False
+        nullable=False,
     )
 
 
@@ -122,13 +123,13 @@ class OrderItem(Base):
     order_id = Column(
         Integer,
         ForeignKey("orders.id"),
-        nullable=False
+        nullable=False,
     )
 
     product_id = Column(
         Integer,
         ForeignKey("products.id"),
-        nullable=False
+        nullable=False,
     )
 
     quantity = Column(Integer, nullable=False)

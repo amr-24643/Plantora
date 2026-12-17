@@ -15,10 +15,11 @@ from .admin_orders import router as admin_orders_router
 app = FastAPI(
     title="ShopSphere API",
     description="Cloud-Native E-Commerce Platform",
-    version="1.0.0"
+    version="1.0.0",
 )
 
 
+# CORS configuration
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],
@@ -28,9 +29,11 @@ app.add_middleware(
 )
 
 
+# Create database tables
 Base.metadata.create_all(bind=engine)
 
 
+# Register API routes
 app.include_router(auth_router)
 app.include_router(admin_router)
 app.include_router(cart_router)
@@ -38,7 +41,7 @@ app.include_router(orders_router)
 app.include_router(admin_orders_router)
 
 
-# Sample categories and products
+# Create sample categories and initial products
 db = SessionLocal()
 
 try:
@@ -69,26 +72,30 @@ try:
             Product(
                 name="Wireless Headphones",
                 price=1499,
+                description="Enjoy clear sound with wireless headphones.",
                 category_id=electronics.id,
-                stock_quantity=20
+                stock_quantity=20,
             ),
             Product(
                 name="Smart Watch",
                 price=2499,
+                description="A stylish smartwatch for everyday use.",
                 category_id=electronics.id,
-                stock_quantity=20
+                stock_quantity=20,
             ),
             Product(
                 name="Running Shoes",
                 price=1999,
+                description="Comfortable shoes for running and fitness.",
                 category_id=fashion.id,
-                stock_quantity=20
+                stock_quantity=20,
             ),
             Product(
                 name="Travel Backpack",
                 price=999,
+                description="A spacious backpack for everyday travel.",
                 category_id=accessories.id,
-                stock_quantity=20
+                stock_quantity=20,
             ),
         ]
 
@@ -99,16 +106,23 @@ finally:
     db.close()
 
 
+# Home endpoint
 @app.get("/")
 def home():
-    return {"message": "Welcome to ShopSphere!"}
+    return {
+        "message": "Welcome to ShopSphere!"
+    }
 
 
+# Health check endpoint
 @app.get("/health")
 def health():
-    return {"status": "healthy"}
+    return {
+        "status": "healthy"
+    }
 
 
+# Get all products
 @app.get("/api/products")
 def get_products():
     db = SessionLocal()
@@ -123,7 +137,8 @@ def get_products():
                 "price": product.price,
                 "description": product.description,
                 "category_id": product.category_id,
-                "stock_quantity": product.stock_quantity
+                "stock_quantity": product.stock_quantity,
+                "image_url": product.image_url,
             }
             for product in products
         ]
@@ -132,6 +147,7 @@ def get_products():
         db.close()
 
 
+# Get all categories
 @app.get("/api/categories")
 def get_categories():
     db = SessionLocal()
@@ -142,7 +158,7 @@ def get_categories():
         return [
             {
                 "id": category.id,
-                "name": category.name
+                "name": category.name,
             }
             for category in categories
         ]

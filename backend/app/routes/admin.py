@@ -20,6 +20,7 @@ class ProductCreate(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     price: float = Field(gt=0)
     description: str | None = None
+    image_url: str | None = Field(default=None, max_length=500)
     category_id: int | None = None
     stock_quantity: int = Field(default=20, ge=0)
 
@@ -58,6 +59,7 @@ def add_product(
         name=product_data.name,
         price=product_data.price,
         description=product_data.description,
+        image_url=product_data.image_url,
         category_id=product_data.category_id,
         stock_quantity=product_data.stock_quantity
     )
@@ -73,6 +75,7 @@ def add_product(
             "name": new_product.name,
             "price": new_product.price,
             "description": new_product.description,
+            "image_url": new_product.image_url,
             "category_id": new_product.category_id,
             "stock_quantity": new_product.stock_quantity
         }
@@ -110,6 +113,7 @@ def update_product(
     product.name = product_data.name
     product.price = product_data.price
     product.description = product_data.description
+    product.image_url = product_data.image_url
     product.category_id = product_data.category_id
 
     if "stock_quantity" in product_data.model_fields_set:
@@ -125,6 +129,7 @@ def update_product(
             "name": product.name,
             "price": product.price,
             "description": product.description,
+            "image_url": product.image_url,
             "category_id": product.category_id,
             "stock_quantity": product.stock_quantity
         }
@@ -173,6 +178,7 @@ def get_inventory(
             "id": product.id,
             "name": product.name,
             "price": product.price,
+            "image_url": product.image_url,
             "stock_quantity": product.stock_quantity,
             "stock_status": (
                 "Out of stock"
