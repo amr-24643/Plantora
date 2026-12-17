@@ -1,0 +1,110 @@
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+from pydantic import BaseModel
+
+from .database import get_db
+from .models import Order, OrderItem, Product
+from .security import get_admin_user
+
+
+router = APIRouter(
+    prefix="/api/admin/orders",
+    tags=["Admin Orders"]
+)
+
+
+# Allowed order statuses
+ALLOWED_STATUSES = [
+    "pending",
+    "processing",
+    "shipped",
+    "delivered",
+    "cancelled"
+]
+
+
+# Request model for updating order status
+class OrderStatusUpdate(BaseModel):
+    status: str
+
+
+# Get all customer orders
+@router.get("/")
+def get_all_orders(
+    current_user: dict = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    orders = db.query(Order).order_by(
+        Order.id.desc()
+    ).all()
+
+    result = []
+
+    for order in orders:
+        order_items = db.query(OrderItem).filter(
+            OrderItem.order_id == order.id
+        ).all()
+
+        products = []
+
+        for item in order_items:
+            product = db.query(Product).filter(
+                Product.id == item.product_id
+            ).first()
+
+            if product:
+                products.append({
+                    "product_id": product.id,
+                    "product_name": product.name,
+                    "quantity": item.quantity,
+                    "price": item.price
+                })
+
+        result.append({
+            "order_id": order.id,
+            "user_id": order.user_id,
+            "total_amount": order.total_amount,
+            "status": order.status,
+            "products": products
+        })
+
+    return result
+
+
+# Update order status
+@router.put("/{order_id}/status")
+def update_order_status(
+    order_id: int,
+    status_data: OrderStatusUpdate,
+    current_user: dict = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    new_status = status_data.status.lower().strip()
+
+    if new_status not in ALLOWED_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid order status"
+        )
+
+    order = db.query(Order).filter(
+        Order.id == order_id
+    ).first()
+
+    if not order:
+        raise HTTPException(
+            status_code=404,
+            detail="Order not found"
+        )
+
+    order.status = new_status
+
+    db.commit()
+    db.refresh(order)
+
+    return {
+        "message": "Order status updated successfully",
+        "order_id": order.id,
+        "status": order.status
+    }
