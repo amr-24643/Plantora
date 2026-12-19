@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
 from .database import get_db
-from .models import Order, OrderItem, Product
+from .models import Order, OrderItem, Product, ProductVariant
 from .security import get_admin_user
 
 
@@ -14,7 +14,6 @@ router = APIRouter(
 )
 
 
-# Allowed order statuses
 ALLOWED_STATUSES = [
     "pending",
     "processing",
@@ -24,12 +23,10 @@ ALLOWED_STATUSES = [
 ]
 
 
-# Request model for updating order status
 class OrderStatusUpdate(BaseModel):
     status: str
 
 
-# Get all customer orders
 @router.get("/")
 def get_all_orders(
     current_user: dict = Depends(get_admin_user),
@@ -53,26 +50,45 @@ def get_all_orders(
                 Product.id == item.product_id
             ).first()
 
-            if product:
-                products.append({
-                    "product_id": product.id,
-                    "product_name": product.name,
-                    "quantity": item.quantity,
-                    "price": item.price
-                })
+            if not product:
+                continue
+
+            variant = None
+
+            if item.variant_id is not None:
+                variant = db.query(ProductVariant).filter(
+                    ProductVariant.id == item.variant_id
+                ).first()
+
+            products.append({
+                "product_id": product.id,
+                "product_name": product.name,
+                "variant_id": item.variant_id,
+                "colour_name": (
+                    variant.colour_name if variant else None
+                ),
+                "colour_hex": (
+                    variant.colour_hex if variant else None
+                ),
+                "quantity": item.quantity,
+                "price": item.price
+            })
 
         result.append({
             "order_id": order.id,
             "user_id": order.user_id,
             "total_amount": order.total_amount,
             "status": order.status,
+            "created_at": (
+                order.created_at.isoformat()
+                if order.created_at else None
+            ),
             "products": products
         })
 
     return result
 
 
-# Update order status
 @router.put("/{order_id}/status")
 def update_order_status(
     order_id: int,

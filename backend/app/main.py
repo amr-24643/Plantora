@@ -3,7 +3,13 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .database import Base, engine, SessionLocal
-from .models import Product, Category, User
+from .models import (
+    Product,
+    Category,
+    User,
+    ProductVariant,
+    ProductImage,
+)
 
 from .routes.auth import router as auth_router
 from .routes.admin import router as admin_router
@@ -19,7 +25,6 @@ app = FastAPI(
 )
 
 
-# CORS configuration
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],
@@ -29,11 +34,11 @@ app.add_middleware(
 )
 
 
-# Create database tables
+# Create missing database tables without deleting existing data.
 Base.metadata.create_all(bind=engine)
 
 
-# Register API routes
+# Register API routes.
 app.include_router(auth_router)
 app.include_router(admin_router)
 app.include_router(cart_router)
@@ -41,18 +46,16 @@ app.include_router(orders_router)
 app.include_router(admin_orders_router)
 
 
-# Create sample categories and initial products
+# Create sample data only if the database is empty.
 db = SessionLocal()
 
 try:
     if db.query(Category).count() == 0:
-        categories = [
+        db.add_all([
             Category(name="Electronics"),
             Category(name="Fashion"),
             Category(name="Accessories"),
-        ]
-
-        db.add_all(categories)
+        ])
         db.commit()
 
     if db.query(Product).count() == 0:
@@ -68,7 +71,7 @@ try:
             name="Accessories"
         ).first()
 
-        products = [
+        db.add_all([
             Product(
                 name="Wireless Headphones",
                 price=1499,
@@ -97,63 +100,110 @@ try:
                 category_id=accessories.id,
                 stock_quantity=20,
             ),
-        ]
-
-        db.add_all(products)
+        ])
         db.commit()
 
 finally:
     db.close()
 
 
-# Home endpoint
 @app.get("/")
 def home():
-    return {
-        "message": "Welcome to ShopSphere!"
-    }
+    return {"message": "Welcome to ShopSphere API!"}
 
 
-# Health check endpoint
 @app.get("/health")
 def health():
-    return {
-        "status": "healthy"
-    }
+    return {"status": "healthy"}
 
 
-# Get all products
 @app.get("/api/products")
 def get_products():
     db = SessionLocal()
 
     try:
-        products = db.query(Product).all()
+        products = db.query(Product).order_by(Product.id).all()
 
-        return [
-            {
+        result = []
+
+        for product in products:
+            variants = (
+                db.query(ProductVariant)
+                .filter(ProductVariant.product_id == product.id)
+                .order_by(ProductVariant.id)
+                .all()
+            )
+
+            images = (
+                db.query(ProductImage)
+                .filter(ProductImage.product_id == product.id)
+                .order_by(ProductImage.sort_order, ProductImage.id)
+                .all()
+            )
+
+            variant_data = [
+                {
+                    "id": variant.id,
+                    "product_id": variant.product_id,
+                    "colour_name": variant.colour_name,
+                    "colour_hex": variant.colour_hex,
+                    "stock_quantity": variant.stock_quantity,
+                }
+                for variant in variants
+            ]
+
+            image_data = [
+                {
+                    "id": image.id,
+                    "product_id": image.product_id,
+                    "variant_id": image.variant_id,
+                    "image_url": image.image_url,
+                    "sort_order": image.sort_order,
+                }
+                for image in images
+            ]
+
+            # Keep compatibility with products that use only image_url.
+            if not image_data and product.image_url:
+                image_data.append({
+                    "id": None,
+                    "product_id": product.id,
+                    "variant_id": None,
+                    "image_url": product.image_url,
+                    "sort_order": 0,
+                })
+
+            # When variants exist, their combined stock is authoritative.
+            available_stock = (
+                sum(variant.stock_quantity for variant in variants)
+                if variants
+                else product.stock_quantity
+            )
+
+            result.append({
                 "id": product.id,
                 "name": product.name,
                 "price": product.price,
                 "description": product.description,
                 "category_id": product.category_id,
-                "stock_quantity": product.stock_quantity,
+                "stock_quantity": available_stock,
                 "image_url": product.image_url,
-            }
-            for product in products
-        ]
+                "variants": variant_data,
+                "images": image_data,
+            })
+
+        return result
 
     finally:
         db.close()
 
 
-# Get all categories
 @app.get("/api/categories")
 def get_categories():
     db = SessionLocal()
 
     try:
-        categories = db.query(Category).all()
+        categories = db.query(Category).order_by(Category.id).all()
 
         return [
             {

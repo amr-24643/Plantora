@@ -5,7 +5,6 @@ from sqlalchemy import (
     String,
     Float,
     ForeignKey,
-    UniqueConstraint,
     DateTime,
 )
 from sqlalchemy.sql import func
@@ -41,6 +40,45 @@ class Product(Base):
         ForeignKey("categories.id"),
         nullable=True,
     )
+
+
+class ProductVariant(Base):
+    __tablename__ = "product_variants"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    product_id = Column(
+        Integer,
+        ForeignKey("products.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    colour_name = Column(String(50), nullable=False)
+    colour_hex = Column(String(7), nullable=False, default="#808080")
+    stock_quantity = Column(Integer, nullable=False, default=0)
+
+
+class ProductImage(Base):
+    __tablename__ = "product_images"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    product_id = Column(
+        Integer,
+        ForeignKey("products.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    variant_id = Column(
+        Integer,
+        ForeignKey("product_variants.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+
+    image_url = Column(String(1000), nullable=False)
+    sort_order = Column(Integer, nullable=False, default=0)
 
 
 class User(Base):
@@ -83,15 +121,13 @@ class CartItem(Base):
         nullable=False,
     )
 
-    quantity = Column(Integer, default=1, nullable=False)
-
-    __table_args__ = (
-        UniqueConstraint(
-            "cart_id",
-            "product_id",
-            name="unique_cart_product",
-        ),
+    variant_id = Column(
+        Integer,
+        ForeignKey("product_variants.id"),
+        nullable=True,
     )
+
+    quantity = Column(Integer, default=1, nullable=False)
 
 
 class Order(Base):
@@ -130,6 +166,12 @@ class OrderItem(Base):
         Integer,
         ForeignKey("products.id"),
         nullable=False,
+    )
+
+    variant_id = Column(
+        Integer,
+        ForeignKey("product_variants.id"),
+        nullable=True,
     )
 
     quantity = Column(Integer, nullable=False)

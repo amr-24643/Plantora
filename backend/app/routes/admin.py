@@ -4,7 +4,14 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 
 from ..database import get_db
-from ..models import Product, Category
+from ..models import (
+    Product,
+    Category,
+    ProductVariant,
+    ProductImage,
+    CartItem,
+    OrderItem,
+)
 from ..security import get_admin_user
 
 
@@ -33,12 +40,58 @@ class StockUpdate(BaseModel):
     stock_quantity: int = Field(ge=0)
 
 
+class VariantCreate(BaseModel):
+    colour_name: str = Field(min_length=1, max_length=50)
+    colour_hex: str = Field(default="#808080", pattern=r"^#[0-9A-Fa-f]{6}$")
+    stock_quantity: int = Field(default=0, ge=0)
+
+
+class VariantUpdate(BaseModel):
+    colour_name: str = Field(min_length=1, max_length=50)
+    colour_hex: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
+    stock_quantity: int = Field(ge=0)
+
+
+class ProductImageCreate(BaseModel):
+    image_url: str = Field(min_length=5, max_length=1000)
+    variant_id: int | None = None
+    sort_order: int = Field(default=0, ge=0)
+
+
+# HELPERS
+
+def update_product_total_stock(db: Session, product_id: int):
+    product = db.query(Product).filter(
+        Product.id == product_id
+    ).first()
+
+    if not product:
+        return
+
+    variants = db.query(ProductVariant).filter(
+        ProductVariant.product_id == product_id
+    ).all()
+
+    if variants:
+        product.stock_quantity = sum(
+            variant.stock_quantity for variant in variants
+        )
+
+
+def get_product_or_404(db: Session, product_id: int):
+    product = db.query(Product).filter(
+        Product.id == product_id
+    ).first()
+
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    return product
+
+
 # PRODUCT MANAGEMENT
 
-@router.post(
-    "/products",
-    status_code=status.HTTP_201_CREATED
-)
+@router.post("/products", status_code=status.HTTP_201_CREATED)
 def add_product(
     product_data: ProductCreate,
     db: Session = Depends(get_db),
@@ -50,10 +103,7 @@ def add_product(
         ).first()
 
         if not category:
-            raise HTTPException(
-                status_code=404,
-                detail="Category not found"
-            )
+            raise HTTPException(status_code=404, detail="Category not found")
 
     new_product = Product(
         name=product_data.name,
@@ -61,7 +111,7 @@ def add_product(
         description=product_data.description,
         image_url=product_data.image_url,
         category_id=product_data.category_id,
-        stock_quantity=product_data.stock_quantity
+        stock_quantity=product_data.stock_quantity,
     )
 
     db.add(new_product)
@@ -77,7 +127,7 @@ def add_product(
             "description": new_product.description,
             "image_url": new_product.image_url,
             "category_id": new_product.category_id,
-            "stock_quantity": new_product.stock_quantity
+            "stock_quantity": new_product.stock_quantity,
         }
     }
 
@@ -89,15 +139,7 @@ def update_product(
     db: Session = Depends(get_db),
     current_admin: dict = Depends(get_admin_user)
 ):
-    product = db.query(Product).filter(
-        Product.id == product_id
-    ).first()
-
-    if not product:
-        raise HTTPException(
-            status_code=404,
-            detail="Product not found"
-        )
+    product = get_product_or_404(db, product_id)
 
     if product_data.category_id is not None:
         category = db.query(Category).filter(
@@ -105,10 +147,7 @@ def update_product(
         ).first()
 
         if not category:
-            raise HTTPException(
-                status_code=404,
-                detail="Category not found"
-            )
+            raise HTTPException(status_code=404, detail="Category not found")
 
     product.name = product_data.name
     product.price = product_data.price
@@ -116,7 +155,12 @@ def update_product(
     product.image_url = product_data.image_url
     product.category_id = product_data.category_id
 
-    if "stock_quantity" in product_data.model_fields_set:
+    # Variant stock is authoritative when variants exist.
+    has_variants = db.query(ProductVariant).filter(
+        ProductVariant.product_id == product_id
+    ).first()
+
+    if not has_variants:
         product.stock_quantity = product_data.stock_quantity
 
     db.commit()
@@ -131,7 +175,7 @@ def update_product(
             "description": product.description,
             "image_url": product.image_url,
             "category_id": product.category_id,
-            "stock_quantity": product.stock_quantity
+            "stock_quantity": product.stock_quantity,
         }
     }
 
@@ -143,14 +187,16 @@ def update_product_stock(
     db: Session = Depends(get_db),
     current_admin: dict = Depends(get_admin_user)
 ):
-    product = db.query(Product).filter(
-        Product.id == product_id
+    product = get_product_or_404(db, product_id)
+
+    has_variants = db.query(ProductVariant).filter(
+        ProductVariant.product_id == product_id
     ).first()
 
-    if not product:
+    if has_variants:
         raise HTTPException(
-            status_code=404,
-            detail="Product not found"
+            status_code=400,
+            detail="Update stock separately for each product colour."
         )
 
     product.stock_quantity = stock_data.stock_quantity
@@ -162,7 +208,7 @@ def update_product_stock(
         "message": "Stock updated successfully",
         "product_id": product.id,
         "product_name": product.name,
-        "stock_quantity": product.stock_quantity
+        "stock_quantity": product.stock_quantity,
     }
 
 
@@ -173,8 +219,14 @@ def get_inventory(
 ):
     products = db.query(Product).order_by(Product.id).all()
 
-    return [
-        {
+    result = []
+
+    for product in products:
+        variants = db.query(ProductVariant).filter(
+            ProductVariant.product_id == product.id
+        ).all()
+
+        result.append({
             "id": product.id,
             "name": product.name,
             "price": product.price,
@@ -186,10 +238,19 @@ def get_inventory(
                 else "Low stock"
                 if product.stock_quantity <= 5
                 else "In stock"
-            )
-        }
-        for product in products
-    ]
+            ),
+            "variants": [
+                {
+                    "id": v.id,
+                    "colour_name": v.colour_name,
+                    "colour_hex": v.colour_hex,
+                    "stock_quantity": v.stock_quantity,
+                }
+                for v in variants
+            ],
+        })
+
+    return result
 
 
 @router.delete("/products/{product_id}")
@@ -198,23 +259,257 @@ def delete_product(
     db: Session = Depends(get_db),
     current_admin: dict = Depends(get_admin_user)
 ):
-    product = db.query(Product).filter(
-        Product.id == product_id
-    ).first()
-
-    if not product:
-        raise HTTPException(
-            status_code=404,
-            detail="Product not found"
-        )
+    product = get_product_or_404(db, product_id)
 
     db.delete(product)
     db.commit()
 
     return {
         "message": "Product deleted successfully",
-        "product_id": product_id
+        "product_id": product_id,
     }
+
+
+# PRODUCT COLOUR / VARIANT MANAGEMENT
+
+@router.get("/products/{product_id}/variants")
+def get_product_variants(
+    product_id: int,
+    db: Session = Depends(get_db),
+    current_admin: dict = Depends(get_admin_user)
+):
+    get_product_or_404(db, product_id)
+
+    variants = db.query(ProductVariant).filter(
+        ProductVariant.product_id == product_id
+    ).order_by(ProductVariant.id).all()
+
+    return [
+        {
+            "id": v.id,
+            "product_id": v.product_id,
+            "colour_name": v.colour_name,
+            "colour_hex": v.colour_hex,
+            "stock_quantity": v.stock_quantity,
+        }
+        for v in variants
+    ]
+
+
+@router.post("/products/{product_id}/variants", status_code=201)
+def add_product_variant(
+    product_id: int,
+    variant_data: VariantCreate,
+    db: Session = Depends(get_db),
+    current_admin: dict = Depends(get_admin_user)
+):
+    get_product_or_404(db, product_id)
+
+    existing = db.query(ProductVariant).filter(
+        ProductVariant.product_id == product_id,
+        ProductVariant.colour_name.ilike(variant_data.colour_name.strip())
+    ).first()
+
+    if existing:
+        raise HTTPException(status_code=400, detail="This colour already exists")
+
+    variant = ProductVariant(
+        product_id=product_id,
+        colour_name=variant_data.colour_name.strip(),
+        colour_hex=variant_data.colour_hex,
+        stock_quantity=variant_data.stock_quantity,
+    )
+
+    db.add(variant)
+    db.flush()
+
+    update_product_total_stock(db, product_id)
+
+    db.commit()
+    db.refresh(variant)
+
+    return {
+        "message": "Product colour added successfully",
+        "variant": {
+            "id": variant.id,
+            "product_id": variant.product_id,
+            "colour_name": variant.colour_name,
+            "colour_hex": variant.colour_hex,
+            "stock_quantity": variant.stock_quantity,
+        }
+    }
+
+
+@router.put("/variants/{variant_id}")
+def update_product_variant(
+    variant_id: int,
+    variant_data: VariantUpdate,
+    db: Session = Depends(get_db),
+    current_admin: dict = Depends(get_admin_user)
+):
+    variant = db.query(ProductVariant).filter(
+        ProductVariant.id == variant_id
+    ).first()
+
+    if not variant:
+        raise HTTPException(status_code=404, detail="Colour variant not found")
+
+    duplicate = db.query(ProductVariant).filter(
+        ProductVariant.product_id == variant.product_id,
+        ProductVariant.id != variant_id,
+        ProductVariant.colour_name.ilike(variant_data.colour_name.strip())
+    ).first()
+
+    if duplicate:
+        raise HTTPException(status_code=400, detail="This colour already exists")
+
+    variant.colour_name = variant_data.colour_name.strip()
+    variant.colour_hex = variant_data.colour_hex
+    variant.stock_quantity = variant_data.stock_quantity
+
+    update_product_total_stock(db, variant.product_id)
+
+    db.commit()
+    db.refresh(variant)
+
+    return {
+        "message": "Colour variant updated successfully",
+        "variant": {
+            "id": variant.id,
+            "product_id": variant.product_id,
+            "colour_name": variant.colour_name,
+            "colour_hex": variant.colour_hex,
+            "stock_quantity": variant.stock_quantity,
+        }
+    }
+
+
+@router.delete("/variants/{variant_id}")
+def delete_product_variant(
+    variant_id: int,
+    db: Session = Depends(get_db),
+    current_admin: dict = Depends(get_admin_user)
+):
+    variant = db.query(ProductVariant).filter(
+        ProductVariant.id == variant_id
+    ).first()
+
+    if not variant:
+        raise HTTPException(status_code=404, detail="Colour variant not found")
+
+    # Keep cart and order history references valid.
+    in_cart = db.query(CartItem).filter(
+        CartItem.variant_id == variant_id
+    ).first()
+
+    in_orders = db.query(OrderItem).filter(
+        OrderItem.variant_id == variant_id
+    ).first()
+
+    if in_cart or in_orders:
+        raise HTTPException(
+            status_code=409,
+            detail="This colour is used in a cart or order and cannot be deleted."
+        )
+
+    product_id = variant.product_id
+    db.delete(variant)
+    db.flush()
+
+    update_product_total_stock(db, product_id)
+
+    db.commit()
+
+    return {"message": "Colour variant deleted successfully"}
+
+
+# PRODUCT IMAGE MANAGEMENT
+
+@router.get("/products/{product_id}/images")
+def get_product_images(
+    product_id: int,
+    db: Session = Depends(get_db),
+    current_admin: dict = Depends(get_admin_user)
+):
+    get_product_or_404(db, product_id)
+
+    images = db.query(ProductImage).filter(
+        ProductImage.product_id == product_id
+    ).order_by(ProductImage.sort_order, ProductImage.id).all()
+
+    return [
+        {
+            "id": image.id,
+            "product_id": image.product_id,
+            "variant_id": image.variant_id,
+            "image_url": image.image_url,
+            "sort_order": image.sort_order,
+        }
+        for image in images
+    ]
+
+
+@router.post("/products/{product_id}/images", status_code=201)
+def add_product_image(
+    product_id: int,
+    image_data: ProductImageCreate,
+    db: Session = Depends(get_db),
+    current_admin: dict = Depends(get_admin_user)
+):
+    get_product_or_404(db, product_id)
+
+    if image_data.variant_id is not None:
+        variant = db.query(ProductVariant).filter(
+            ProductVariant.id == image_data.variant_id,
+            ProductVariant.product_id == product_id
+        ).first()
+
+        if not variant:
+            raise HTTPException(
+                status_code=404,
+                detail="Colour variant not found for this product"
+            )
+
+    image = ProductImage(
+        product_id=product_id,
+        variant_id=image_data.variant_id,
+        image_url=image_data.image_url.strip(),
+        sort_order=image_data.sort_order,
+    )
+
+    db.add(image)
+    db.commit()
+    db.refresh(image)
+
+    return {
+        "message": "Product image added successfully",
+        "image": {
+            "id": image.id,
+            "product_id": image.product_id,
+            "variant_id": image.variant_id,
+            "image_url": image.image_url,
+            "sort_order": image.sort_order,
+        }
+    }
+
+
+@router.delete("/images/{image_id}")
+def delete_product_image(
+    image_id: int,
+    db: Session = Depends(get_db),
+    current_admin: dict = Depends(get_admin_user)
+):
+    image = db.query(ProductImage).filter(
+        ProductImage.id == image_id
+    ).first()
+
+    if not image:
+        raise HTTPException(status_code=404, detail="Image not found")
+
+    db.delete(image)
+    db.commit()
+
+    return {"message": "Product image deleted successfully"}
 
 
 # CATEGORY MANAGEMENT
@@ -224,50 +519,37 @@ def get_admin_categories(
     db: Session = Depends(get_db),
     current_admin: dict = Depends(get_admin_user)
 ):
-    categories = db.query(Category).all()
+    categories = db.query(Category).order_by(Category.id).all()
 
     return [
-        {
-            "id": category.id,
-            "name": category.name
-        }
+        {"id": category.id, "name": category.name}
         for category in categories
     ]
 
 
-@router.post(
-    "/categories",
-    status_code=status.HTTP_201_CREATED
-)
+@router.post("/categories", status_code=status.HTTP_201_CREATED)
 def add_category(
     category_data: CategoryCreate,
     db: Session = Depends(get_db),
     current_admin: dict = Depends(get_admin_user)
 ):
-    existing_category = db.query(Category).filter(
-        Category.name.ilike(category_data.name.strip())
+    name = category_data.name.strip()
+
+    existing = db.query(Category).filter(
+        Category.name.ilike(name)
     ).first()
 
-    if existing_category:
-        raise HTTPException(
-            status_code=400,
-            detail="Category already exists"
-        )
+    if existing:
+        raise HTTPException(status_code=400, detail="Category already exists")
 
-    new_category = Category(
-        name=category_data.name.strip()
-    )
-
-    db.add(new_category)
+    category = Category(name=name)
+    db.add(category)
     db.commit()
-    db.refresh(new_category)
+    db.refresh(category)
 
     return {
         "message": "Category added successfully",
-        "category": {
-            "id": new_category.id,
-            "name": new_category.name
-        }
+        "category": {"id": category.id, "name": category.name}
     }
 
 
@@ -283,33 +565,28 @@ def update_category(
     ).first()
 
     if not category:
-        raise HTTPException(
-            status_code=404,
-            detail="Category not found"
-        )
+        raise HTTPException(status_code=404, detail="Category not found")
 
-    existing_category = db.query(Category).filter(
-        Category.name.ilike(category_data.name.strip()),
+    name = category_data.name.strip()
+
+    existing = db.query(Category).filter(
+        Category.name.ilike(name),
         Category.id != category_id
     ).first()
 
-    if existing_category:
+    if existing:
         raise HTTPException(
             status_code=400,
             detail="Another category already has this name"
         )
 
-    category.name = category_data.name.strip()
-
+    category.name = name
     db.commit()
     db.refresh(category)
 
     return {
         "message": "Category updated successfully",
-        "category": {
-            "id": category.id,
-            "name": category.name
-        }
+        "category": {"id": category.id, "name": category.name}
     }
 
 
@@ -324,10 +601,7 @@ def delete_category(
     ).first()
 
     if not category:
-        raise HTTPException(
-            status_code=404,
-            detail="Category not found"
-        )
+        raise HTTPException(status_code=404, detail="Category not found")
 
     products_using_category = db.query(Product).filter(
         Product.category_id == category_id
@@ -336,10 +610,7 @@ def delete_category(
     if products_using_category > 0:
         raise HTTPException(
             status_code=400,
-            detail=(
-                "Cannot delete this category because "
-                "products are assigned to it"
-            )
+            detail="Cannot delete this category because products are assigned to it"
         )
 
     db.delete(category)

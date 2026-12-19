@@ -3,7 +3,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from .database import get_db
-from .models import Cart, CartItem, Product, Order, OrderItem
+from .models import (
+    Cart,
+    CartItem,
+    Product,
+    ProductVariant,
+    Order,
+    OrderItem,
+)
 from .security import get_current_user
 
 
@@ -50,16 +57,21 @@ def place_order(
         total = 0
         order_products = []
 
-        # Lock products in a consistent order to reduce overselling.
         sorted_items = sorted(
             cart_items,
-            key=lambda item: item.product_id
+            key=lambda item: (
+                item.product_id,
+                item.variant_id or 0
+            )
         )
 
         for item in sorted_items:
-            product = db.query(Product).filter(
-                Product.id == item.product_id
-            ).with_for_update().first()
+            product = (
+                db.query(Product)
+                .filter(Product.id == item.product_id)
+                .with_for_update()
+                .first()
+            )
 
             if not product:
                 raise HTTPException(
@@ -73,12 +85,52 @@ def place_order(
                     detail=f"Invalid quantity for {product.name}"
                 )
 
-            if item.quantity > product.stock_quantity:
+            variants_exist = db.query(ProductVariant.id).filter(
+                ProductVariant.product_id == product.id
+            ).first()
+
+            variant = None
+
+            if variants_exist and item.variant_id is None:
                 raise HTTPException(
                     status_code=409,
                     detail=(
-                        f"Insufficient stock for {product.name}. "
-                        f"Available: {product.stock_quantity}, "
+                        f"Please remove {product.name} from your cart "
+                        "and select a colour before checkout."
+                    )
+                )
+
+            if item.variant_id is not None:
+                variant = (
+                    db.query(ProductVariant)
+                    .filter(
+                        ProductVariant.id == item.variant_id,
+                        ProductVariant.product_id == product.id
+                    )
+                    .with_for_update()
+                    .first()
+                )
+
+                if not variant:
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"Selected colour for {product.name} not found"
+                    )
+
+                available_stock = variant.stock_quantity
+                colour_name = variant.colour_name
+
+            else:
+                available_stock = product.stock_quantity
+                colour_name = None
+
+            if item.quantity > available_stock:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Insufficient stock for {product.name}"
+                        + (f" ({colour_name})" if colour_name else "")
+                        + f". Available: {available_stock}, "
                         f"requested: {item.quantity}"
                     )
                 )
@@ -87,8 +139,9 @@ def place_order(
 
             order_products.append({
                 "product": product,
+                "variant": variant,
                 "quantity": item.quantity,
-                "price": product.price
+                "price": product.price,
             })
 
         new_order = Order(
@@ -102,14 +155,29 @@ def place_order(
 
         for item in order_products:
             product = item["product"]
+            variant = item["variant"]
+            quantity = item["quantity"]
 
-            product.stock_quantity -= item["quantity"]
+            if variant:
+                variant.stock_quantity -= quantity
+
+                # Keep the product's total stock synchronized.
+                all_variants = db.query(ProductVariant).filter(
+                    ProductVariant.product_id == product.id
+                ).all()
+
+                product.stock_quantity = sum(
+                    v.stock_quantity for v in all_variants
+                )
+            else:
+                product.stock_quantity -= quantity
 
             db.add(
                 OrderItem(
                     order_id=new_order.id,
                     product_id=product.id,
-                    quantity=item["quantity"],
+                    variant_id=variant.id if variant else None,
+                    quantity=quantity,
                     price=item["price"]
                 )
             )
@@ -147,16 +215,21 @@ def get_my_orders(
 ):
     user_id = int(current_user.get("sub"))
 
-    orders = db.query(Order).filter(
-        Order.user_id == user_id
-    ).order_by(Order.id.desc()).all()
+    orders = (
+        db.query(Order)
+        .filter(Order.user_id == user_id)
+        .order_by(Order.id.desc())
+        .all()
+    )
 
     result = []
 
     for order in orders:
-        order_items = db.query(OrderItem).filter(
-            OrderItem.order_id == order.id
-        ).all()
+        order_items = (
+            db.query(OrderItem)
+            .filter(OrderItem.order_id == order.id)
+            .all()
+        )
 
         products = []
 
@@ -165,13 +238,29 @@ def get_my_orders(
                 Product.id == item.product_id
             ).first()
 
-            if product:
-                products.append({
-                    "product_id": product.id,
-                    "product_name": product.name,
-                    "quantity": item.quantity,
-                    "price": item.price
-                })
+            if not product:
+                continue
+
+            variant = None
+
+            if item.variant_id is not None:
+                variant = db.query(ProductVariant).filter(
+                    ProductVariant.id == item.variant_id
+                ).first()
+
+            products.append({
+                "product_id": product.id,
+                "product_name": product.name,
+                "variant_id": item.variant_id,
+                "colour_name": (
+                    variant.colour_name if variant else None
+                ),
+                "colour_hex": (
+                    variant.colour_hex if variant else None
+                ),
+                "quantity": item.quantity,
+                "price": item.price
+            })
 
         result.append({
             "order_id": order.id,

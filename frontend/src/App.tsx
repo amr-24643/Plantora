@@ -1,12 +1,36 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  ShoppingCart, Search, User, Menu, Trash2, X, LogOut,
-  LayoutDashboard, Pencil, Package,
+  ShoppingCart,
+  Search,
+  User,
+  Menu,
+  Trash2,
+  X,
+  LogOut,
+  LayoutDashboard,
+  Pencil,
+  Package,
 } from "lucide-react";
 import "./App.css";
 
 const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+
+interface ProductVariant {
+  id: number;
+  product_id: number;
+  colour_name: string;
+  colour_hex: string;
+  stock_quantity: number;
+}
+
+interface ProductImage {
+  id: number | null;
+  product_id: number;
+  variant_id: number | null;
+  image_url: string;
+  sort_order: number;
+}
 
 interface Product {
   id: number;
@@ -16,6 +40,8 @@ interface Product {
   category_id?: number | null;
   stock_quantity: number;
   image_url?: string | null;
+  variants?: ProductVariant[];
+  images?: ProductImage[];
 }
 
 interface Category {
@@ -33,6 +59,9 @@ interface Customer {
 interface CartItem {
   id: number;
   product_id: number;
+  variant_id?: number | null;
+  colour_name?: string | null;
+  colour_hex?: string | null;
   name: string;
   price: number;
   quantity: number;
@@ -48,6 +77,9 @@ interface CartResponse {
 
 interface OrderedProduct {
   product_id: number;
+  variant_id?: number | null;
+  colour_name?: string | null;
+  colour_hex?: string | null;
   product_name: string;
   quantity: number;
   price: number;
@@ -88,7 +120,11 @@ function OrderTracker({ status }: { status: string }) {
 
             return (
               <div className="tracking-step" key={step}>
-                <div className={`tracking-circle ${completed ? "completed" : current ? "current" : ""}`}>
+                <div
+                  className={`tracking-circle ${
+                    completed ? "completed" : current ? "current" : ""
+                  }`}
+                >
                   {completed ? "✓" : index + 1}
                 </div>
                 <span>{labels[index]}</span>
@@ -109,6 +145,9 @@ function OrderTracker({ status }: { status: string }) {
 
 function App() {
   const [products, setProducts] = useState<Product[]>([]);
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [selectedVariantId, setSelectedVariantId] = useState<number | null>(null);
+  const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [categories, setCategories] = useState<Category[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartTotal, setCartTotal] = useState(0);
@@ -119,7 +158,7 @@ function App() {
 
   const [loading, setLoading] = useState(true);
   const [showCart, setShowCart] = useState(false);
-  const [showAuth, setShowAuth] = useState(false);
+  const [showAuth, setShowAuth] = useState(true);
   const [showAdmin, setShowAdmin] = useState(false);
   const [showOrders, setShowOrders] = useState(false);
 
@@ -137,7 +176,7 @@ function App() {
   const [selectedCategory, setSelectedCategory] = useState<number | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
 
-  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [authMode, setAuthMode] = useState<"login" | "register">("register");
   const [user, setUser] = useState<Customer | null>(null);
   const [authName, setAuthName] = useState("");
   const [authEmail, setAuthEmail] = useState("");
@@ -163,7 +202,6 @@ function App() {
   const [categoryMessage, setCategoryMessage] = useState("");
   const [categoryLoading, setCategoryLoading] = useState(false);
 
-  // Inventory management states
   const [stockInputs, setStockInputs] = useState<Record<number, string>>({});
   const [inventoryLoading, setInventoryLoading] = useState(false);
   const [inventoryError, setInventoryError] = useState("");
@@ -281,7 +319,6 @@ function App() {
     }
   };
 
-  // Load inventory from the protected admin endpoint.
   const loadInventory = async () => {
     const token = localStorage.getItem("shopsphere_token");
 
@@ -305,7 +342,6 @@ function App() {
         throw new Error(data.detail || "Unable to load inventory");
       }
 
-      // Refresh products and use the latest stock quantities.
       const latestProducts = await refreshProducts();
 
       setStockInputs((previous) => {
@@ -327,7 +363,6 @@ function App() {
     }
   };
 
-  // Update the stock quantity of a product.
   const updateStock = async (productId: number) => {
     const token = localStorage.getItem("shopsphere_token");
 
@@ -375,7 +410,6 @@ function App() {
       }
 
       await refreshProducts();
-
       setInventoryMessage("Stock quantity updated successfully!");
     } catch (error) {
       setInventoryError(
@@ -439,6 +473,7 @@ function App() {
     setShowAuth(false);
     setShowCart(false);
     setShowOrders(false);
+              setSelectedProduct(null);
 
     setAdminError("");
     setAdminMessage("");
@@ -488,31 +523,47 @@ function App() {
         .then(async (data: Customer) => {
           setUser(data);
           await loadCart(token);
+          setShowAuth(false);
         })
         .catch(() => {
           localStorage.removeItem("shopsphere_token");
           setUser(null);
           setCart([]);
           setCartTotal(0);
+          setAuthMode("login");
+          setShowAuth(true);
         });
     }
   }, []);
 
-  const addToCart = async (product: Product) => {
+  const addToCart = async (product: Product, variantId?: number | null) => {
     const token = localStorage.getItem("shopsphere_token");
+
+    if (product.variants?.length && !variantId) {
+      setCartError("Please select a colour first.");
+      return;
+    }
+
+    const selectedVariant = product.variants?.find(
+      (variant) => variant.id === variantId
+    );
+    const availableStock = selectedVariant
+      ? selectedVariant.stock_quantity
+      : product.stock_quantity;
+
+    if (availableStock <= 0) {
+      setCartError("This product is currently out of stock.");
+      return;
+    }
 
     if (!user || !token) {
       setShowAuth(true);
       setShowCart(false);
       setShowAdmin(false);
       setShowOrders(false);
+      setSelectedProduct(null);
       setAuthMode("login");
       setAuthError("Please log in before adding products to your cart.");
-      return;
-    }
-
-    if (product.stock_quantity <= 0) {
-      setCartError("This product is currently out of stock.");
       return;
     }
 
@@ -520,8 +571,9 @@ function App() {
     setCartLoading(true);
 
     try {
+      const variantQuery = variantId ? `?variant_id=${variantId}` : "";
       const response = await fetch(
-        `${API}/api/cart/add/${product.id}`,
+        `${API}/api/cart/add/${product.id}${variantQuery}`,
         {
           method: "POST",
           headers: { Authorization: `Bearer ${token}` },
@@ -541,6 +593,7 @@ function App() {
       setShowAuth(false);
       setShowAdmin(false);
       setShowOrders(false);
+      setSelectedProduct(null);
     } catch (error) {
       setCartError(
         error instanceof Error ? error.message : "Unable to add product"
@@ -550,8 +603,13 @@ function App() {
     }
   };
 
-  const updateCartQuantity = async (productId: number, quantity: number) => {
+  const updateCartQuantity = async (
+    productId: number,
+    quantity: number,
+    variantId?: number | null
+  ) => {
     const token = localStorage.getItem("shopsphere_token");
+
     if (!token) {
       setCartError("Please log in again.");
       return;
@@ -559,27 +617,42 @@ function App() {
 
     setCartError("");
     setCartLoading(true);
+
     try {
-      const response = await fetch(`${API}/api/cart/quantity/${productId}`, {
-        method: "PUT",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ quantity }),
-      });
+      const variantQuery = variantId ? `?variant_id=${variantId}` : "";
+      const response = await fetch(
+        `${API}/api/cart/quantity/${productId}${variantQuery}`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ quantity }),
+        }
+      );
+
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Unable to update quantity");
+
+      if (!response.ok) {
+        throw new Error(data.detail || "Unable to update quantity");
+      }
+
       await loadCart(token);
     } catch (error) {
-      setCartError(error instanceof Error ? error.message : "Unable to update quantity");
+      setCartError(
+        error instanceof Error ? error.message : "Unable to update quantity"
+      );
       await loadCart(token);
     } finally {
       setCartLoading(false);
     }
   };
 
-  const removeFromCart = async (productId: number) => {
+  const removeFromCart = async (
+    productId: number,
+    variantId?: number | null
+  ) => {
     const token = localStorage.getItem("shopsphere_token");
 
     if (!token) {
@@ -591,8 +664,9 @@ function App() {
     setCartLoading(true);
 
     try {
+      const variantQuery = variantId ? `?variant_id=${variantId}` : "";
       const response = await fetch(
-        `${API}/api/cart/remove/${productId}`,
+        `${API}/api/cart/remove/${productId}${variantQuery}`,
         {
           method: "DELETE",
           headers: { Authorization: `Bearer ${token}` },
@@ -615,7 +689,6 @@ function App() {
     }
   };
 
-  // Place an order using the authenticated checkout API.
   const handlePlaceOrder = async () => {
     const token = localStorage.getItem("shopsphere_token");
 
@@ -649,16 +722,20 @@ function App() {
       if (!response.ok) {
         const detail = data.detail;
         const message = Array.isArray(detail)
-          ? detail.map((item: { msg?: string }) => item.msg || "Invalid order").join(", ")
-          : typeof detail === "string"
           ? detail
-          : data.message || "Unable to place your order. Please try again.";
+              .map((item: { msg?: string }) => item.msg || "Invalid order")
+              .join(", ")
+          : typeof detail === "string"
+            ? detail
+            : data.message || "Unable to place your order. Please try again.";
+
         throw new Error(message);
       }
 
       setOrdersMessage("Your order has been placed successfully!");
       setShowCart(false);
       setShowOrders(true);
+
       await Promise.all([
         loadCart(token),
         loadOrders(),
@@ -692,6 +769,7 @@ function App() {
     return matchesCategory && matchesSearch;
   });
 
+  // Registration and automatic login.
   const handleAuthSubmit = async (
     event: FormEvent<HTMLFormElement>
   ) => {
@@ -702,67 +780,88 @@ function App() {
     setAuthLoading(true);
 
     try {
+      // Step 1: Register a new customer.
       if (authMode === "register") {
-        const response = await fetch(`${API}/api/auth/register`, {
+        const registerResponse = await fetch(`${API}/api/auth/register`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name: authName,
-            email: authEmail,
-            password: authPassword,
-          }),
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-          throw new Error(data.detail || "Registration failed");
-        }
-
-        setAuthMessage("Registration successful! Please log in.");
-        setAuthMode("login");
-        setAuthName("");
-        setAuthPassword("");
-      } else {
-        const response = await fetch(`${API}/api/auth/login`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            email: authEmail,
-            password: authPassword,
-          }),
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-          throw new Error(data.detail || "Login failed");
-        }
-
-        localStorage.setItem("shopsphere_token", data.access_token);
-
-        const profileResponse = await fetch(`${API}/api/auth/me`, {
           headers: {
-            Authorization: `Bearer ${data.access_token}`,
+            "Content-Type": "application/json",
           },
+          body: JSON.stringify({
+            name: authName.trim(),
+            email: authEmail.trim(),
+            password: authPassword,
+          }),
         });
 
-        if (!profileResponse.ok) {
-          throw new Error("Unable to load user profile");
+        const registerData = await registerResponse.json();
+
+        if (!registerResponse.ok) {
+          throw new Error(
+            registerData.detail || "Registration failed"
+          );
         }
-
-        const customer: Customer = await profileResponse.json();
-
-        setUser(customer);
-        await loadCart(data.access_token);
-
-        setShowAuth(false);
-        setShowCart(false);
-        setShowOrders(false);
-        setAuthPassword("");
-        setAuthMessage("");
-        setAuthError("");
       }
+
+      // Step 2: Automatically log in after registration.
+      const loginResponse = await fetch(`${API}/api/auth/login`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          email: authEmail.trim(),
+          password: authPassword,
+        }),
+      });
+
+      const loginData = await loginResponse.json();
+
+      if (!loginResponse.ok) {
+        throw new Error(loginData.detail || "Login failed");
+      }
+
+      const token = loginData.access_token;
+
+      if (!token) {
+        throw new Error("Login response did not contain an access token");
+      }
+
+      // Step 3: Load customer profile.
+      const profileResponse = await fetch(`${API}/api/auth/me`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (!profileResponse.ok) {
+        throw new Error("Unable to load user profile");
+      }
+
+      const customer: Customer = await profileResponse.json();
+
+      // Step 4: Save session and customer.
+      localStorage.setItem("shopsphere_token", token);
+      setUser(customer);
+
+      // Step 5: Load the customer's cart.
+      await loadCart(token);
+
+      // Step 6: Open the homepage.
+      setShowAuth(false);
+      setShowCart(false);
+      setShowOrders(false);
+              setSelectedProduct(null);
+      setShowAdmin(false);
+
+      setAuthName("");
+      setAuthEmail("");
+      setAuthPassword("");
+      setAuthError("");
+      setAuthMessage("");
+
+      setSearchTerm("");
+      setSelectedCategory(null);
     } catch (error) {
       setAuthError(
         error instanceof Error ? error.message : "Something went wrong"
@@ -782,10 +881,11 @@ function App() {
     setOrders([]);
     setOrdersError("");
 
-    setShowAuth(false);
+    setShowAuth(true);
     setShowAdmin(false);
     setShowCart(false);
     setShowOrders(false);
+              setSelectedProduct(null);
 
     setAuthMode("login");
     setAuthName("");
@@ -843,9 +943,7 @@ function App() {
       price: Number(productPrice),
       description: productDescription.trim() || null,
       image_url: productImageUrl.trim() || null,
-      category_id: productCategory
-        ? Number(productCategory)
-        : null,
+      category_id: productCategory ? Number(productCategory) : null,
       stock_quantity: stock,
     };
 
@@ -962,9 +1060,7 @@ function App() {
   };
 
   const handleDeleteCategory = async (categoryId: number) => {
-    if (
-      !window.confirm("Are you sure you want to delete this category?")
-    ) {
+    if (!window.confirm("Are you sure you want to delete this category?")) {
       return;
     }
 
@@ -1041,9 +1137,7 @@ function App() {
   };
 
   const handleDeleteProduct = async (productId: number) => {
-    if (
-      !window.confirm("Are you sure you want to delete this product?")
-    ) {
+    if (!window.confirm("Are you sure you want to delete this product?")) {
       return;
     }
 
@@ -1091,6 +1185,51 @@ function App() {
     }
   };
 
+  const openProduct = (product: Product) => {
+    setSelectedProduct(product);
+    setSelectedVariantId(product.variants?.[0]?.id ?? null);
+    setSelectedImageIndex(0);
+    setCartError("");
+  };
+
+  const selectedVariant =
+    selectedProduct?.variants?.find(
+      (variant) => variant.id === selectedVariantId
+    ) ?? null;
+
+  const selectedStock = selectedProduct
+    ? selectedProduct.variants?.length
+      ? selectedVariant?.stock_quantity ?? 0
+      : selectedProduct.stock_quantity
+    : 0;
+
+  const variantImages =
+    selectedProduct?.images?.filter(
+      (image) => image.variant_id === selectedVariantId
+    ) ?? [];
+
+  const generalImages =
+    selectedProduct?.images?.filter(
+      (image) => image.variant_id === null
+    ) ?? [];
+
+  const detailImages: ProductImage[] = variantImages.length
+    ? variantImages
+    : generalImages.length
+      ? generalImages
+      : selectedProduct?.image_url
+        ? [{
+            id: null,
+            product_id: selectedProduct.id,
+            variant_id: null,
+            image_url: selectedProduct.image_url,
+            sort_order: 0,
+          }]
+        : [];
+
+  const activeImage =
+    detailImages[selectedImageIndex] ?? detailImages[0];
+
   const getStockStatus = (quantity: number) => {
     if (quantity <= 0) return "Out of stock";
     if (quantity <= 5) return "Low stock";
@@ -1113,6 +1252,7 @@ function App() {
               setShowAuth(false);
               setShowAdmin(false);
               setShowOrders(false);
+              setSelectedProduct(null);
             }}
           />
 
@@ -1138,6 +1278,7 @@ function App() {
               setShowAuth(false);
               setShowAdmin(false);
               setShowOrders(false);
+              setSelectedProduct(null);
             }}
           >
             Home
@@ -1150,6 +1291,7 @@ function App() {
               setShowAuth(false);
               setShowAdmin(false);
               setShowOrders(false);
+              setSelectedProduct(null);
             }}
           >
             Products
@@ -1162,6 +1304,7 @@ function App() {
               setShowAuth(false);
               setShowAdmin(false);
               setShowOrders(false);
+              setSelectedProduct(null);
             }}
           >
             Categories
@@ -1196,6 +1339,7 @@ function App() {
               setShowCart(false);
               setShowAdmin(false);
               setShowOrders(false);
+              setSelectedProduct(null);
               setAuthError("");
               setAuthMessage("");
             }}
@@ -1210,6 +1354,7 @@ function App() {
               setShowAuth(false);
               setShowAdmin(false);
               setShowOrders(false);
+              setSelectedProduct(null);
 
               const token = localStorage.getItem("shopsphere_token");
 
@@ -1310,8 +1455,8 @@ function App() {
                   {authLoading
                     ? "Please wait..."
                     : authMode === "login"
-                    ? "Login"
-                    : "Register"}
+                      ? "Login"
+                      : "Register"}
                 </button>
               </form>
 
@@ -1344,7 +1489,9 @@ function App() {
           <p>View your previous purchases and order details.</p>
 
           {ordersMessage && (
-            <p className="auth-success order-success-banner">{ordersMessage}</p>
+            <p className="auth-success order-success-banner">
+              {ordersMessage}
+            </p>
           )}
 
           {ordersError && (
@@ -1459,7 +1606,6 @@ function App() {
           <h2>Admin Dashboard</h2>
           <p>Manage your ShopSphere store</p>
 
-          {/* PRODUCT FORM */}
           <div className="admin-card">
             <h3>
               {editingProductId !== null
@@ -1551,8 +1697,8 @@ function App() {
                 {adminLoading
                   ? "Please wait..."
                   : editingProductId !== null
-                  ? "Update Product"
-                  : "Add Product"}
+                    ? "Update Product"
+                    : "Add Product"}
               </button>
 
               {editingProductId !== null && (
@@ -1567,7 +1713,6 @@ function App() {
             </form>
           </div>
 
-          {/* PRODUCT MANAGEMENT */}
           <div className="admin-product-list">
             <h3>Manage Products ({products.length})</h3>
 
@@ -1584,9 +1729,7 @@ function App() {
                   >
                     <div>
                       <h4>{product.name}</h4>
-                      <p>
-                        ₹{product.price.toLocaleString("en-IN")}
-                      </p>
+                      <p>₹{product.price.toLocaleString("en-IN")}</p>
                       <p>
                         Stock: <strong>{stock}</strong>
                       </p>
@@ -1596,8 +1739,8 @@ function App() {
                           stock <= 0
                             ? "out"
                             : stock <= 5
-                            ? "low"
-                            : "available"
+                              ? "low"
+                              : "available"
                         }`}
                       >
                         {getStockStatus(stock)}
@@ -1633,7 +1776,6 @@ function App() {
             )}
           </div>
 
-          {/* INVENTORY MANAGEMENT */}
           <div className="admin-product-list inventory-section">
             <h3>
               <Package size={21} /> Inventory Management
@@ -1703,8 +1845,8 @@ function App() {
                           stock <= 0
                             ? "out"
                             : stock <= 5
-                            ? "low"
-                            : "available"
+                              ? "low"
+                              : "available"
                         }`}
                       >
                         {getStockStatus(stock)}
@@ -1760,7 +1902,6 @@ function App() {
             </button>
           </div>
 
-          {/* CATEGORY FORM */}
           <div className="admin-card category-admin-card">
             <h3>
               {editingCategoryId !== null
@@ -1800,8 +1941,8 @@ function App() {
                 {categoryLoading
                   ? "Please wait..."
                   : editingCategoryId !== null
-                  ? "Update Category"
-                  : "Add Category"}
+                    ? "Update Category"
+                    : "Add Category"}
               </button>
 
               {editingCategoryId !== null && (
@@ -1816,7 +1957,6 @@ function App() {
             </form>
           </div>
 
-          {/* CATEGORY MANAGEMENT */}
           <div className="admin-product-list">
             <h3>Manage Categories ({categories.length})</h3>
 
@@ -1855,7 +1995,6 @@ function App() {
             )}
           </div>
 
-          {/* CUSTOMER ORDER MANAGEMENT */}
           <div className="admin-product-list">
             <h3>
               Manage Customer Orders ({adminOrders.length})
@@ -1947,6 +2086,158 @@ function App() {
             Back to Home
           </button>
         </section>
+      ) : selectedProduct ? (
+        <section className="product-detail-section">
+          <button
+            type="button"
+            className="product-detail-back"
+            onClick={() => setSelectedProduct(null)}
+          >
+            ← Back to Products
+          </button>
+
+          <div className="product-detail-layout">
+            <div className="product-detail-gallery">
+              <div className="product-detail-image">
+                {activeImage ? (
+                  <img
+                    src={activeImage.image_url}
+                    alt={`${selectedProduct.name}${selectedVariant ? ` - ${selectedVariant.colour_name}` : ""}`}
+                    onError={(event) => {
+                      event.currentTarget.style.display = "none";
+                    }}
+                  />
+                ) : (
+                  <div className="image-placeholder">
+                    {selectedProduct.name}
+                  </div>
+                )}
+              </div>
+
+              {detailImages.length > 1 && (
+                <div className="product-detail-thumbnails">
+                  {detailImages.map((image, index) => (
+                    <button
+                      type="button"
+                      key={image.id ?? index}
+                      className={`product-detail-thumbnail ${
+                        index === selectedImageIndex ? "active" : ""
+                      }`}
+                      onClick={() => setSelectedImageIndex(index)}
+                    >
+                      <img
+                        src={image.image_url}
+                        alt={`${selectedProduct.name} view ${index + 1}`}
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="product-detail-info">
+              <p className="product-detail-label">SHOPSPHERE PRODUCT</p>
+
+              <h2>{selectedProduct.name}</h2>
+
+              <p className="product-detail-price">
+                ₹{selectedProduct.price.toLocaleString("en-IN")}
+              </p>
+
+              <div className="product-detail-divider" />
+
+              {selectedProduct.variants &&
+                selectedProduct.variants.length > 0 && (
+                  <div className="product-colour-section">
+                    <h3>Select Colour</h3>
+
+                    <div className="product-colour-options">
+                      {selectedProduct.variants.map((variant) => (
+                        <button
+                          type="button"
+                          key={variant.id}
+                          className={`product-colour-option ${
+                            selectedVariantId === variant.id ? "active" : ""
+                          }`}
+                          onClick={() => {
+                            setSelectedVariantId(variant.id);
+                            setSelectedImageIndex(0);
+                          }}
+                        >
+                          <span
+                            className="colour-swatch"
+                            style={{ backgroundColor: variant.colour_hex }}
+                          />
+                          {variant.colour_name}
+                        </button>
+                      ))}
+                    </div>
+
+                    <p>
+                      <strong>Selected colour:</strong>{" "}
+                      {selectedVariant?.colour_name || "Choose a colour"}
+                    </p>
+                  </div>
+                )}
+
+              <h3>Product Description</h3>
+
+              <p className="product-detail-description">
+                {selectedProduct.description ||
+                  "No description is available for this product yet."}
+              </p>
+
+              <div className="product-detail-meta">
+                <p>
+                  <strong>Category:</strong>{" "}
+                  {categories.find(
+                    (category) => category.id === selectedProduct.category_id
+                  )?.name || "Uncategorized"}
+                </p>
+
+                <p>
+                  <strong>Availability:</strong>{" "}
+                  <span
+                    className={
+                      selectedStock <= 0
+                        ? "detail-stock-out"
+                        : selectedStock <= 5
+                          ? "detail-stock-low"
+                          : "detail-stock-available"
+                    }
+                  >
+                    {getStockStatus(selectedStock)}
+                  </span>
+                </p>
+
+                {selectedStock > 0 && (
+                  <p>
+                    <strong>Items available:</strong> {selectedStock}
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className="product-detail-add-button"
+                onClick={() =>
+                  addToCart(selectedProduct, selectedVariantId)
+                }
+                disabled={
+                  cartLoading ||
+                  selectedStock <= 0 ||
+                  (!!selectedProduct.variants?.length && !selectedVariant)
+                }
+              >
+                {selectedStock <= 0
+                  ? "Out of Stock"
+                  : cartLoading
+                    ? "Please wait..."
+                    : "Add to Cart"}
+              </button>
+            </div>
+          </div>
+        </section>
       ) : showCart ? (
         <section className="products">
           <h2>Shopping Cart</h2>
@@ -1990,17 +2281,34 @@ function App() {
                     <button
                       type="button"
                       aria-label={`Decrease ${item.name} quantity`}
-                      onClick={() => updateCartQuantity(item.product_id, item.quantity - 1)}
+                      onClick={() =>
+                        updateCartQuantity(
+                          item.product_id,
+                          item.quantity - 1,
+                          item.variant_id
+                        )
+                      }
                       disabled={cartLoading || item.quantity <= 1}
                     >
                       −
                     </button>
+
                     <strong>Quantity: {item.quantity}</strong>
+
                     <button
                       type="button"
                       aria-label={`Increase ${item.name} quantity`}
-                      onClick={() => updateCartQuantity(item.product_id, item.quantity + 1)}
-                      disabled={cartLoading || item.quantity >= item.stock_quantity}
+                      onClick={() =>
+                        updateCartQuantity(
+                          item.product_id,
+                          item.quantity + 1,
+                          item.variant_id
+                        )
+                      }
+                      disabled={
+                        cartLoading ||
+                        item.quantity >= item.stock_quantity
+                      }
                     >
                       +
                     </button>
@@ -2011,7 +2319,7 @@ function App() {
                   </p>
 
                   <button
-                    onClick={() => removeFromCart(item.product_id)}
+                    onClick={() => removeFromCart(item.product_id, item.variant_id)}
                     disabled={cartLoading}
                   >
                     <Trash2 size={16} /> Remove
@@ -2023,6 +2331,7 @@ function App() {
                 <h2>
                   Total: ₹{cartTotal.toLocaleString("en-IN")}
                 </h2>
+
                 <button
                   type="button"
                   className="shop-btn checkout-btn"
@@ -2031,10 +2340,14 @@ function App() {
                     checkoutLoading ||
                     cartLoading ||
                     cart.length === 0 ||
-                    cart.some((item) => item.quantity > item.stock_quantity)
+                    cart.some(
+                      (item) => item.quantity > item.stock_quantity
+                    )
                   }
                 >
-                  {checkoutLoading ? "Placing Order..." : "Proceed to Checkout"}
+                  {checkoutLoading
+                    ? "Placing Order..."
+                    : "Proceed to Checkout"}
                 </button>
               </div>
             </>
@@ -2049,7 +2362,6 @@ function App() {
         </section>
       ) : (
         <>
-          {/* HOME HERO */}
           <main className="hero">
             <div>
               <p className="tagline">WELCOME TO SHOPSPHERE</p>
@@ -2074,7 +2386,6 @@ function App() {
             </div>
           </main>
 
-          {/* CATEGORIES */}
           <section className="products" id="categories">
             <h2>Shop by Category</h2>
             <p>Explore products by category</p>
@@ -2101,7 +2412,6 @@ function App() {
             </div>
           </section>
 
-          {/* PRODUCTS */}
           <section className="products" id="products">
             <h2>Featured Products</h2>
             <p>Explore our popular products</p>
@@ -2120,7 +2430,19 @@ function App() {
                       className="product-card"
                       key={product.id}
                     >
-                      <div className="product-image">
+                      <div
+              className="product-image clickable-product-image"
+              role="button"
+              tabIndex={0}
+              aria-label={`View ${product.name} details`}
+              onClick={() => openProduct(product)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  openProduct(product);
+                }
+              }}
+            >
                         {product.image_url ? (
                           <img
                             src={product.image_url}
@@ -2137,7 +2459,15 @@ function App() {
                         )}
                       </div>
 
-                      <h3>{product.name}</h3>
+                      <h3>
+              <button
+                type="button"
+                className="product-name-link"
+                onClick={() => openProduct(product)}
+              >
+                {product.name}
+              </button>
+            </h3>
 
                       <p>
                         ₹{product.price.toLocaleString("en-IN")}
@@ -2149,8 +2479,8 @@ function App() {
                             stock <= 0
                               ? "out"
                               : stock <= 5
-                              ? "low"
-                              : "available"
+                                ? "low"
+                                : "available"
                           }`}
                         >
                           {getStockStatus(stock)}
@@ -2168,8 +2498,8 @@ function App() {
                         {stock <= 0
                           ? "Out of Stock"
                           : cartLoading
-                          ? "Please wait..."
-                          : "Add to Cart"}
+                            ? "Please wait..."
+                            : "Add to Cart"}
                       </button>
                     </div>
                   );

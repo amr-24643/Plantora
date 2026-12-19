@@ -1,9 +1,10 @@
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from .database import get_db
-from .models import Cart, CartItem, Product
+from .models import Cart, CartItem, Product, ProductVariant
 from .security import get_current_user
 
 router = APIRouter(prefix="/api/cart", tags=["Shopping Cart"])
@@ -15,6 +16,7 @@ class CartQuantityUpdate(BaseModel):
 
 def get_or_create_cart(db: Session, user_id: int) -> Cart:
     cart = db.query(Cart).filter(Cart.user_id == user_id).first()
+
     if cart:
         return cart
 
@@ -22,6 +24,76 @@ def get_or_create_cart(db: Session, user_id: int) -> Cart:
     db.add(cart)
     db.flush()
     return cart
+
+
+def get_product_or_404(db: Session, product_id: int):
+    product = (
+        db.query(Product)
+        .filter(Product.id == product_id)
+        .with_for_update()
+        .first()
+    )
+
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    return product
+
+
+def get_selected_variant(
+    db: Session,
+    product_id: int,
+    variant_id: int | None,
+):
+    variants_exist = db.query(ProductVariant.id).filter(
+        ProductVariant.product_id == product_id
+    ).first()
+
+    if variants_exist and variant_id is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Please select a product colour first."
+        )
+
+    if variant_id is None:
+        return None
+
+    variant = (
+        db.query(ProductVariant)
+        .filter(
+            ProductVariant.id == variant_id,
+            ProductVariant.product_id == product_id,
+        )
+        .with_for_update()
+        .first()
+    )
+
+    if not variant:
+        raise HTTPException(
+            status_code=404,
+            detail="Selected product colour not found."
+        )
+
+    return variant
+
+
+def get_cart_item(
+    db: Session,
+    cart_id: int,
+    product_id: int,
+    variant_id: int | None,
+):
+    query = db.query(CartItem).filter(
+        CartItem.cart_id == cart_id,
+        CartItem.product_id == product_id,
+    )
+
+    if variant_id is None:
+        query = query.filter(CartItem.variant_id.is_(None))
+    else:
+        query = query.filter(CartItem.variant_id == variant_id)
+
+    return query.with_for_update().first()
 
 
 @router.get("/")
@@ -33,8 +105,12 @@ def view_cart(
     cart = get_or_create_cart(db, user_id)
 
     rows = (
-        db.query(CartItem, Product)
+        db.query(CartItem, Product, ProductVariant)
         .join(Product, Product.id == CartItem.product_id)
+        .outerjoin(
+            ProductVariant,
+            ProductVariant.id == CartItem.variant_id
+        )
         .filter(CartItem.cart_id == cart.id)
         .order_by(CartItem.id)
         .all()
@@ -42,123 +118,193 @@ def view_cart(
 
     items = []
     total = 0.0
-    for item, product in rows:
+
+    for item, product, variant in rows:
+        stock = (
+            variant.stock_quantity
+            if variant
+            else product.stock_quantity
+        )
+
         subtotal = round(float(product.price) * item.quantity, 2)
         total += subtotal
+
         items.append({
             "id": item.id,
             "product_id": product.id,
+            "variant_id": variant.id if variant else None,
             "name": product.name,
+            "colour_name": variant.colour_name if variant else None,
+            "colour_hex": variant.colour_hex if variant else None,
             "price": product.price,
             "quantity": item.quantity,
-            "stock_quantity": product.stock_quantity,
+            "stock_quantity": stock,
             "subtotal": subtotal,
         })
 
     db.commit()
-    return {"cart_id": cart.id, "items": items, "total": round(total, 2)}
+
+    return {
+        "cart_id": cart.id,
+        "items": items,
+        "total": round(total, 2),
+    }
 
 
 @router.post("/add/{product_id}")
 def add_to_cart(
     product_id: int,
+    variant_id: int | None = None,
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     user_id = int(current_user.get("sub"))
 
-    # Lock the product while checking and changing the cart quantity. This
-    # prevents two simultaneous add requests from exceeding available stock.
-    product = (
-        db.query(Product)
-        .filter(Product.id == product_id)
-        .with_for_update()
-        .first()
+    product = get_product_or_404(db, product_id)
+
+    variant = get_selected_variant(
+        db,
+        product_id,
+        variant_id,
     )
-    if not product:
-        raise HTTPException(status_code=404, detail="Product not found")
-    if product.stock_quantity <= 0:
-        raise HTTPException(status_code=409, detail="This product is out of stock")
+
+    stock = (
+        variant.stock_quantity
+        if variant
+        else product.stock_quantity
+    )
+
+    if stock <= 0:
+        raise HTTPException(
+            status_code=409,
+            detail="This product colour is out of stock."
+            if variant
+            else "This product is out of stock."
+        )
 
     cart = get_or_create_cart(db, user_id)
-    cart_item = (
-        db.query(CartItem)
-        .filter(CartItem.cart_id == cart.id, CartItem.product_id == product_id)
-        .with_for_update()
-        .first()
+
+    cart_item = get_cart_item(
+        db,
+        cart.id,
+        product_id,
+        variant.id if variant else None,
     )
 
     current_quantity = cart_item.quantity if cart_item else 0
-    if current_quantity + 1 > product.stock_quantity:
+
+    if current_quantity + 1 > stock:
         raise HTTPException(
             status_code=409,
             detail=(
-                f"Only {product.stock_quantity} unit(s) of {product.name} are available. "
-                f"Your cart already contains {current_quantity}."
+                f"Only {stock} unit(s) of {product.name}"
+                + (f" in {variant.colour_name}" if variant else "")
+                + f" are available. Your cart already contains "
+                f"{current_quantity}."
             ),
         )
 
     if cart_item:
         cart_item.quantity += 1
     else:
-        db.add(CartItem(cart_id=cart.id, product_id=product_id, quantity=1))
+        db.add(
+            CartItem(
+                cart_id=cart.id,
+                product_id=product_id,
+                variant_id=variant.id if variant else None,
+                quantity=1,
+            )
+        )
 
     db.commit()
-    return {"message": "Product added to cart successfully"}
+
+    return {
+        "message": "Product added to cart successfully",
+        "product_id": product_id,
+        "variant_id": variant.id if variant else None,
+    }
 
 
 @router.put("/quantity/{product_id}")
 def update_cart_quantity(
     product_id: int,
     quantity_data: CartQuantityUpdate,
+    variant_id: int | None = None,
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     user_id = int(current_user.get("sub"))
-    product = (
-        db.query(Product)
-        .filter(Product.id == product_id)
-        .with_for_update()
-        .first()
+
+    product = get_product_or_404(db, product_id)
+
+    variant = get_selected_variant(
+        db,
+        product_id,
+        variant_id,
     )
-    if not product:
-        raise HTTPException(status_code=404, detail="Product not found")
+
+    stock = (
+        variant.stock_quantity
+        if variant
+        else product.stock_quantity
+    )
 
     cart = get_or_create_cart(db, user_id)
-    item = (
-        db.query(CartItem)
-        .filter(CartItem.cart_id == cart.id, CartItem.product_id == product_id)
-        .with_for_update()
-        .first()
+
+    item = get_cart_item(
+        db,
+        cart.id,
+        product_id,
+        variant.id if variant else None,
     )
+
     if not item:
-        raise HTTPException(status_code=404, detail="Product not found in cart")
-    if quantity_data.quantity > product.stock_quantity:
+        raise HTTPException(
+            status_code=404,
+            detail="Product not found in cart"
+        )
+
+    if quantity_data.quantity > stock:
         raise HTTPException(
             status_code=409,
-            detail=f"Only {product.stock_quantity} unit(s) of {product.name} are available",
+            detail=f"Only {stock} unit(s) are available."
         )
 
     item.quantity = quantity_data.quantity
     db.commit()
-    return {"message": "Cart quantity updated", "quantity": item.quantity}
+
+    return {
+        "message": "Cart quantity updated",
+        "quantity": item.quantity,
+        "variant_id": variant.id if variant else None,
+    }
 
 
 @router.delete("/remove/{product_id}")
 def remove_from_cart(
     product_id: int,
+    variant_id: int | None = None,
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     user_id = int(current_user.get("sub"))
+
     cart = get_or_create_cart(db, user_id)
-    item = db.query(CartItem).filter(
-        CartItem.cart_id == cart.id,
-        CartItem.product_id == product_id,
-    ).first()
+
+    item = get_cart_item(
+        db,
+        cart.id,
+        product_id,
+        variant_id,
+    )
+
     if not item:
-        raise HTTPException(status_code=404, detail="Product not found in cart")
+        raise HTTPException(
+            status_code=404,
+            detail="Product not found in cart"
+        )
 
     db.delete(item)
     db.commit()
+
     return {"message": "Product removed from cart successfully"}
