@@ -11,6 +11,8 @@ import {
   LayoutDashboard,
   Pencil,
   Package,
+  CheckCircle2,
+  CreditCard,
 } from "lucide-react";
 import "./App.css";
 
@@ -97,6 +99,10 @@ interface AdminOrder extends Order {
   user_id: number;
 }
 
+interface OrderConfirmation extends Omit<Order, "order_id"> {
+  order_id: number | null;
+}
+
 function OrderTracker({ status }: { status: string }) {
   const steps = ["pending", "processing", "shipped", "delivered"];
   const labels = ["Placed", "Processing", "Shipped", "Delivered"];
@@ -147,7 +153,6 @@ function App() {
   const [products, setProducts] = useState<Product[]>([]);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [selectedVariantId, setSelectedVariantId] = useState<number | null>(null);
-  const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [categories, setCategories] = useState<Category[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartTotal, setCartTotal] = useState(0);
@@ -161,6 +166,10 @@ function App() {
   const [showAuth, setShowAuth] = useState(true);
   const [showAdmin, setShowAdmin] = useState(false);
   const [showOrders, setShowOrders] = useState(false);
+  const [showCheckout, setShowCheckout] = useState(false);
+  const [orderConfirmation, setOrderConfirmation] =
+    useState<OrderConfirmation | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [orders, setOrders] = useState<Order[]>([]);
   const [expandedOrderId, setExpandedOrderId] = useState<number | null>(null);
@@ -472,7 +481,10 @@ function App() {
     setShowAdmin(true);
     setShowAuth(false);
     setShowCart(false);
+    setShowCheckout(false);
     setShowOrders(false);
+    setOrderConfirmation(null);
+    setMobileMenuOpen(false);
               setSelectedProduct(null);
 
     setAdminError("");
@@ -489,8 +501,11 @@ function App() {
     setOrdersMessage("");
     setShowOrders(true);
     setShowCart(false);
+    setShowCheckout(false);
     setShowAuth(false);
     setShowAdmin(false);
+    setOrderConfirmation(null);
+    setMobileMenuOpen(false);
 
     await loadOrders();
   };
@@ -536,7 +551,11 @@ function App() {
     }
   }, []);
 
-  const addToCart = async (product: Product, variantId?: number | null) => {
+  const addToCart = async (
+    product: Product,
+    variantId?: number | null,
+    buyNow = false
+  ) => {
     const token = localStorage.getItem("shopsphere_token");
 
     if (product.variants?.length && !variantId) {
@@ -589,7 +608,9 @@ function App() {
       await loadCart(token);
       await refreshProducts();
 
-      setShowCart(true);
+      setShowCart(!buyNow);
+      setShowCheckout(buyNow);
+      setOrderConfirmation(null);
       setShowAuth(false);
       setShowAdmin(false);
       setShowOrders(false);
@@ -696,6 +717,7 @@ function App() {
       setCartError("Please log in before placing an order.");
       setShowAuth(true);
       setShowCart(false);
+      setShowCheckout(false);
       setAuthMode("login");
       return;
     }
@@ -707,6 +729,15 @@ function App() {
 
     setCheckoutLoading(true);
     setCartError("");
+    const purchasedItems = cart.map((item) => ({
+      product_id: item.product_id,
+      variant_id: item.variant_id,
+      colour_name: item.colour_name,
+      colour_hex: item.colour_hex,
+      product_name: item.name,
+      quantity: item.quantity,
+      price: item.price,
+    }));
 
     try {
       const response = await fetch(`${API}/api/orders/place`, {
@@ -732,9 +763,21 @@ function App() {
         throw new Error(message);
       }
 
-      setOrdersMessage("Your order has been placed successfully!");
+      setOrderConfirmation({
+        order_id:
+          typeof data.order_id === "number" ? data.order_id : null,
+        total_amount: Number(data.total_amount ?? cartTotal),
+        status: typeof data.status === "string" ? data.status : "pending",
+        created_at:
+          typeof data.created_at === "string"
+            ? data.created_at
+            : new Date().toISOString(),
+        products: purchasedItems,
+      });
+      setOrdersMessage("");
       setShowCart(false);
-      setShowOrders(true);
+      setShowCheckout(false);
+      setShowOrders(false);
 
       await Promise.all([
         loadCart(token),
@@ -1188,7 +1231,6 @@ function App() {
   const openProduct = (product: Product) => {
     setSelectedProduct(product);
     setSelectedVariantId(product.variants?.[0]?.id ?? null);
-    setSelectedImageIndex(0);
     setCartError("");
   };
 
@@ -1203,32 +1245,29 @@ function App() {
       : selectedProduct.stock_quantity
     : 0;
 
-  const variantImages =
+  const variantImage =
     selectedProduct?.images?.filter(
       (image) => image.variant_id === selectedVariantId
-    ) ?? [];
+    )[0];
 
-  const generalImages =
+  const generalImage =
     selectedProduct?.images?.filter(
       (image) => image.variant_id === null
-    ) ?? [];
+    )[0];
 
-  const detailImages: ProductImage[] = variantImages.length
-    ? variantImages
-    : generalImages.length
-      ? generalImages
-      : selectedProduct?.image_url
-        ? [{
+  const activeImage: ProductImage | null = selectedProduct
+    ? variantImage ??
+      generalImage ??
+      (selectedProduct.image_url
+        ? {
             id: null,
             product_id: selectedProduct.id,
             variant_id: null,
             image_url: selectedProduct.image_url,
             sort_order: 0,
-          }]
-        : [];
-
-  const activeImage =
-    detailImages[selectedImageIndex] ?? detailImages[0];
+          }
+        : null)
+    : null;
 
   const getStockStatus = (quantity: number) => {
     if (quantity <= 0) return "Out of stock";
@@ -1239,7 +1278,21 @@ function App() {
   return (
     <div>
       <header className="navbar">
-        <h1>ShopSphere</h1>
+        <button
+          type="button"
+          className="brand-mark"
+          onClick={() => {
+            setShowAuth(false);
+            setShowCart(false);
+            setShowCheckout(false);
+            setShowOrders(false);
+            setShowAdmin(false);
+            setOrderConfirmation(null);
+            setSelectedProduct(null);
+          }}
+        >
+          ShopSphere
+        </button>
 
         <div className="search">
           <input
@@ -1252,6 +1305,8 @@ function App() {
               setShowAuth(false);
               setShowAdmin(false);
               setShowOrders(false);
+              setShowCheckout(false);
+              setOrderConfirmation(null);
               setSelectedProduct(null);
             }}
           />
@@ -1270,7 +1325,7 @@ function App() {
           )}
         </div>
 
-        <nav>
+        <nav className={mobileMenuOpen ? "nav-open" : ""}>
           <a
             href="#"
             onClick={() => {
@@ -1278,6 +1333,9 @@ function App() {
               setShowAuth(false);
               setShowAdmin(false);
               setShowOrders(false);
+              setShowCheckout(false);
+              setOrderConfirmation(null);
+              setMobileMenuOpen(false);
               setSelectedProduct(null);
             }}
           >
@@ -1291,6 +1349,9 @@ function App() {
               setShowAuth(false);
               setShowAdmin(false);
               setShowOrders(false);
+              setShowCheckout(false);
+              setOrderConfirmation(null);
+              setMobileMenuOpen(false);
               setSelectedProduct(null);
             }}
           >
@@ -1304,6 +1365,9 @@ function App() {
               setShowAuth(false);
               setShowAdmin(false);
               setShowOrders(false);
+              setShowCheckout(false);
+              setOrderConfirmation(null);
+              setMobileMenuOpen(false);
               setSelectedProduct(null);
             }}
           >
@@ -1339,6 +1403,9 @@ function App() {
               setShowCart(false);
               setShowAdmin(false);
               setShowOrders(false);
+              setShowCheckout(false);
+              setOrderConfirmation(null);
+              setMobileMenuOpen(false);
               setSelectedProduct(null);
               setAuthError("");
               setAuthMessage("");
@@ -1354,6 +1421,9 @@ function App() {
               setShowAuth(false);
               setShowAdmin(false);
               setShowOrders(false);
+              setShowCheckout(false);
+              setOrderConfirmation(null);
+              setMobileMenuOpen(false);
               setSelectedProduct(null);
 
               const token = localStorage.getItem("shopsphere_token");
@@ -1367,7 +1437,15 @@ function App() {
             <span>{cartCount}</span>
           </button>
 
-          <Menu />
+          <button
+            type="button"
+            className="mobile-menu-toggle"
+            aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+            aria-expanded={mobileMenuOpen}
+            onClick={() => setMobileMenuOpen((open) => !open)}
+          >
+            {mobileMenuOpen ? <X /> : <Menu />}
+          </button>
         </div>
       </header>
 
@@ -1482,6 +1560,84 @@ function App() {
               </button>
             </div>
           )}
+        </section>
+      ) : orderConfirmation ? (
+        <section className="products confirmation-section">
+          <div className="confirmation-card">
+            <CheckCircle2 className="confirmation-icon" size={54} />
+            <p className="product-detail-label">ORDER CONFIRMED</p>
+            <h2>Thank you for your order, {user?.name}.</h2>
+            <p className="confirmation-note">
+              This portfolio demo uses simulated payment only. No real payment
+              was processed.
+            </p>
+
+            <div className="confirmation-summary">
+              <p>
+                <strong>Order ID</strong>
+                <span>
+                  {orderConfirmation.order_id === null
+                    ? "Unavailable"
+                    : `#${orderConfirmation.order_id}`}
+                </span>
+              </p>
+              <p>
+                <strong>Status</strong>
+                <span>{orderConfirmation.status.toUpperCase()}</span>
+              </p>
+              <p>
+                <strong>Total</strong>
+                <span>
+                  ₹{orderConfirmation.total_amount.toLocaleString("en-IN")}
+                </span>
+              </p>
+            </div>
+
+            <div className="confirmation-items">
+              <h3>Items in this order</h3>
+              {orderConfirmation.products.map((item, index) => (
+                <div
+                  className="confirmation-item"
+                  key={`${item.product_id}-${item.variant_id ?? "base"}-${index}`}
+                >
+                  <span>
+                    {item.product_name}
+                    {item.colour_name ? ` · ${item.colour_name}` : ""}
+                    <small>Qty {item.quantity}</small>
+                  </span>
+                  <strong>
+                    ₹{(item.price * item.quantity).toLocaleString("en-IN")}
+                  </strong>
+                </div>
+              ))}
+            </div>
+
+            <OrderTracker status={orderConfirmation.status} />
+
+            <div className="confirmation-actions">
+              <button
+                type="button"
+                className="shop-btn"
+                onClick={() => {
+                  setOrderConfirmation(null);
+                  setShowOrders(true);
+                  void loadOrders();
+                }}
+              >
+                <Package size={17} /> View My Orders
+              </button>
+              <button
+                type="button"
+                className="auth-switch"
+                onClick={() => {
+                  setOrderConfirmation(null);
+                  setShowOrders(false);
+                }}
+              >
+                Continue shopping
+              </button>
+            </div>
+          </div>
         </section>
       ) : showOrders ? (
         <section className="products orders-section">
@@ -2097,7 +2253,7 @@ function App() {
           </button>
 
           <div className="product-detail-layout">
-            <div className="product-detail-gallery">
+            <div className="product-detail-media">
               <div className="product-detail-image">
                 {activeImage ? (
                   <img
@@ -2114,25 +2270,6 @@ function App() {
                 )}
               </div>
 
-              {detailImages.length > 1 && (
-                <div className="product-detail-thumbnails">
-                  {detailImages.map((image, index) => (
-                    <button
-                      type="button"
-                      key={image.id ?? index}
-                      className={`product-detail-thumbnail ${
-                        index === selectedImageIndex ? "active" : ""
-                      }`}
-                      onClick={() => setSelectedImageIndex(index)}
-                    >
-                      <img
-                        src={image.image_url}
-                        alt={`${selectedProduct.name} view ${index + 1}`}
-                      />
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
 
             <div className="product-detail-info">
@@ -2161,7 +2298,6 @@ function App() {
                           }`}
                           onClick={() => {
                             setSelectedVariantId(variant.id);
-                            setSelectedImageIndex(0);
                           }}
                         >
                           <span
@@ -2217,24 +2353,114 @@ function App() {
                 )}
               </div>
 
-              <button
-                type="button"
-                className="product-detail-add-button"
-                onClick={() =>
-                  addToCart(selectedProduct, selectedVariantId)
-                }
-                disabled={
-                  cartLoading ||
-                  selectedStock <= 0 ||
-                  (!!selectedProduct.variants?.length && !selectedVariant)
-                }
-              >
-                {selectedStock <= 0
-                  ? "Out of Stock"
-                  : cartLoading
-                    ? "Please wait..."
-                    : "Add to Cart"}
-              </button>
+              <div className="product-detail-actions">
+                <button
+                  type="button"
+                  className="product-detail-add-button"
+                  onClick={() =>
+                    addToCart(selectedProduct, selectedVariantId)
+                  }
+                  disabled={
+                    cartLoading ||
+                    selectedStock <= 0 ||
+                    (!!selectedProduct.variants?.length && !selectedVariant)
+                  }
+                >
+                  {selectedStock <= 0
+                    ? "Out of Stock"
+                    : cartLoading
+                      ? "Please wait..."
+                      : "Add to Cart"}
+                </button>
+                <button
+                  type="button"
+                  className="product-detail-buy-button"
+                  onClick={() =>
+                    addToCart(selectedProduct, selectedVariantId, true)
+                  }
+                  disabled={
+                    cartLoading ||
+                    selectedStock <= 0 ||
+                    (!!selectedProduct.variants?.length && !selectedVariant)
+                  }
+                >
+                  Buy Now
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : showCheckout ? (
+        <section className="products checkout-section">
+          <div className="checkout-panel">
+            <button
+              type="button"
+              className="product-detail-back"
+              onClick={() => {
+                setShowCheckout(false);
+                setShowCart(true);
+              }}
+            >
+              ← Back to cart
+            </button>
+            <p className="product-detail-label">CHECKOUT</p>
+            <h2>Review your order</h2>
+            <p className="checkout-subtitle">
+              Confirm your items and choose the demo payment option.
+            </p>
+
+            {cartError && <p className="auth-error">{cartError}</p>}
+
+            <div className="checkout-content">
+              <div className="checkout-order-items">
+                <h3>Your items</h3>
+                {cart.map((item) => (
+                  <div className="checkout-item" key={item.id}>
+                    <div>
+                      <strong>{item.name}</strong>
+                      {item.colour_name && <small>{item.colour_name}</small>}
+                      <small>Quantity: {item.quantity}</small>
+                    </div>
+                    <strong>
+                      ₹{item.subtotal.toLocaleString("en-IN")}
+                    </strong>
+                  </div>
+                ))}
+                <div className="checkout-total">
+                  <span>Total</span>
+                  <strong>₹{cartTotal.toLocaleString("en-IN")}</strong>
+                </div>
+              </div>
+
+              <div className="payment-selection">
+                <h3>Payment method</h3>
+                <div className="payment-option">
+                  <CreditCard size={22} />
+                  <div>
+                    <strong>Simulated payment</strong>
+                    <small>Portfolio demo · no real charge</small>
+                  </div>
+                  <span className="payment-selected">Selected</span>
+                </div>
+                <p className="payment-disclaimer">
+                  This is a demonstration checkout. Selecting this option
+                  places an order through ShopSphere’s existing order API;
+                  it does not process a real payment.
+                </p>
+                <button
+                  type="button"
+                  className="shop-btn checkout-btn"
+                  onClick={handlePlaceOrder}
+                  disabled={
+                    checkoutLoading ||
+                    cartLoading ||
+                    cart.length === 0 ||
+                    cart.some((item) => item.quantity > item.stock_quantity)
+                  }
+                >
+                  {checkoutLoading ? "Placing order..." : "Confirm demo order"}
+                </button>
+              </div>
             </div>
           </div>
         </section>
@@ -2335,7 +2561,10 @@ function App() {
                 <button
                   type="button"
                   className="shop-btn checkout-btn"
-                  onClick={handlePlaceOrder}
+                  onClick={() => {
+                    setShowCart(false);
+                    setShowCheckout(true);
+                  }}
                   disabled={
                     checkoutLoading ||
                     cartLoading ||
@@ -2345,9 +2574,7 @@ function App() {
                     )
                   }
                 >
-                  {checkoutLoading
-                    ? "Placing Order..."
-                    : "Proceed to Checkout"}
+                  Proceed to Checkout
                 </button>
               </div>
             </>
@@ -2492,14 +2719,20 @@ function App() {
                       </div>
 
                       <button
-                        onClick={() => addToCart(product)}
+                        onClick={() =>
+                          product.variants?.length
+                            ? openProduct(product)
+                            : addToCart(product)
+                        }
                         disabled={cartLoading || stock <= 0}
                       >
                         {stock <= 0
                           ? "Out of Stock"
                           : cartLoading
                             ? "Please wait..."
-                            : "Add to Cart"}
+                            : product.variants?.length
+                              ? "Choose Options"
+                              : "Add to Cart"}
                       </button>
                     </div>
                   );
