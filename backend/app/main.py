@@ -1,6 +1,10 @@
 
-from fastapi import FastAPI
+import os
+from pathlib import Path
+
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from .database import Base, engine, SessionLocal
 from .models import (
@@ -10,24 +14,34 @@ from .models import (
     ProductVariant,
     ProductImage,
 )
+from .marketplace import public_products_query, serialize_marketplace_product
+from .security import get_optional_current_user
 
 from .routes.auth import router as auth_router
 from .routes.admin import router as admin_router
+from .routes.admin_marketplace import router as admin_marketplace_router
+from .routes.admin_marketplace import users_router as admin_users_router
+from .routes.marketplace import router as marketplace_router
+from .routes.marketplace import wishlist_router
+from .routes.sellers import router as sellers_router
 from .cart import router as cart_router
 from .orders import router as orders_router
 from .admin_orders import router as admin_orders_router
 
 
 app = FastAPI(
-    title="ShopSphere API",
-    description="Cloud-Native E-Commerce Platform",
+    title="Plantora API",
+    description="Plantora botanical marketplace",
     version="1.0.0",
 )
 
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -37,10 +51,28 @@ app.add_middleware(
 # Create missing database tables without deleting existing data.
 Base.metadata.create_all(bind=engine)
 
+upload_directory = Path(
+    os.getenv(
+        "PLANTORA_UPLOAD_DIR",
+        str(Path(__file__).resolve().parents[1] / "uploads"),
+    )
+).resolve()
+upload_directory.mkdir(parents=True, exist_ok=True)
+app.mount(
+    "/uploads",
+    StaticFiles(directory=str(upload_directory)),
+    name="uploads",
+)
+
 
 # Register API routes.
 app.include_router(auth_router)
 app.include_router(admin_router)
+app.include_router(admin_marketplace_router)
+app.include_router(admin_users_router)
+app.include_router(marketplace_router)
+app.include_router(wishlist_router)
+app.include_router(sellers_router)
 app.include_router(cart_router)
 app.include_router(orders_router)
 app.include_router(admin_orders_router)
@@ -109,7 +141,7 @@ finally:
 
 @app.get("/")
 def home():
-    return {"message": "Welcome to ShopSphere API!"}
+    return {"message": "Welcome to Plantora!"}
 
 
 @app.get("/health")
@@ -118,10 +150,27 @@ def health():
 
 
 @app.get("/api/products")
-def get_products():
+def get_products(current_user: dict | None = Depends(get_optional_current_user)):
     db = SessionLocal()
 
     try:
+        if not current_user or current_user.get("role") != "admin":
+            rows = (
+                public_products_query(db)
+                .order_by(Product.id)
+                .all()
+            )
+            return [
+                serialize_marketplace_product(
+                    db,
+                    product,
+                    category,
+                    listing,
+                    seller,
+                )
+                for product, listing, seller, category in rows
+            ]
+
         products = db.query(Product).order_by(Product.id).all()
 
         result = []

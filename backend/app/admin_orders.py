@@ -4,7 +4,14 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
 from .database import get_db
-from .models import Order, OrderItem, Product, ProductVariant
+from .models import (
+    Order,
+    OrderItem,
+    Product,
+    ProductVariant,
+    SellerOrderItem,
+    SellerProfile,
+)
 from .security import get_admin_user
 
 
@@ -74,6 +81,25 @@ def get_all_orders(
                 "quantity": item.quantity,
                 "price": item.price
             })
+            seller_item = db.query(SellerOrderItem).filter(
+                SellerOrderItem.order_item_id == item.id
+            ).first()
+            seller_profile = (
+                db.query(SellerProfile)
+                .filter(SellerProfile.user_id == seller_item.seller_id)
+                .first()
+                if seller_item
+                else None
+            )
+            products[-1]["seller_id"] = (
+                seller_item.seller_id if seller_item else None
+            )
+            products[-1]["seller_name"] = (
+                seller_profile.store_name if seller_profile else None
+            )
+            products[-1]["fulfillment_status"] = (
+                seller_item.fulfillment_status if seller_item else None
+            )
 
         result.append({
             "order_id": order.id,

@@ -17,10 +17,13 @@ import {
   EyeOff,
   LockKeyhole,
   Mail,
-  ShoppingBag,
   UserRound,
+  Leaf,
+  Heart,
 } from "lucide-react";
 import "./App.css";
+import SellerPortal from "./SellerPortal";
+import SellerAdminPanel from "./SellerAdminPanel";
 
 const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
@@ -51,6 +54,34 @@ interface Product {
   image_url?: string | null;
   variants?: ProductVariant[];
   images?: ProductImage[];
+  category_name?: string | null;
+  seller_id?: number | null;
+  location?: string | null;
+  seller?: {
+    store_name: string;
+    description: string | null;
+    location: string;
+    profile_image_url: string | null;
+  } | null;
+  listing_status?: string;
+  approval_status?: "pending" | "approved" | "rejected";
+  rejection_reason?: string | null;
+  product_type?: "plant" | "gardening_product";
+  care_instructions?: string | null;
+  plant_type?: string | null;
+  sunlight_requirements?: string | null;
+  watering_requirements?: string | null;
+  suitable_location?: string | null;
+  care_difficulty?: string | null;
+  plant_size?: string | null;
+  botanical_name?: string | null;
+  material?: string | null;
+  usage?: string | null;
+  original_price?: number | null;
+  delivery_available?: boolean;
+  estimated_dispatch_days?: number | null;
+  delivery_charge?: number;
+  units_sold?: number;
 }
 
 interface Category {
@@ -77,6 +108,7 @@ interface CartItem {
   quantity: number;
   stock_quantity: number;
   subtotal: number;
+  is_available?: boolean;
 }
 
 interface CartResponse {
@@ -94,6 +126,10 @@ interface OrderedProduct {
   product_name: string;
   quantity: number;
   price: number;
+  seller?: { store_name: string; location: string } | null;
+  fulfillment_status?: string | null;
+  seller_id?: number | null;
+  seller_name?: string | null;
 }
 
 interface Order {
@@ -160,6 +196,9 @@ function OrderTracker({ status }: { status: string }) {
 
 function App() {
   const [products, setProducts] = useState<Product[]>([]);
+  const [marketplaceProducts, setMarketplaceProducts] = useState<Product[]>([]);
+  const [marketplaceCategories, setMarketplaceCategories] = useState<Category[]>([]);
+  const [wishlistIds, setWishlistIds] = useState<number[]>([]);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [selectedVariantId, setSelectedVariantId] = useState<number | null>(null);
   const [selectedColourName, setSelectedColourName] = useState<string | null>(null);
@@ -174,11 +213,15 @@ function App() {
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [ordersMessage, setOrdersMessage] = useState("");
 
-  const [loading, setLoading] = useState(true);
+  const [marketplaceLoading, setMarketplaceLoading] = useState(true);
+  const [marketplaceError, setMarketplaceError] = useState("");
   const [showCart, setShowCart] = useState(false);
-  const [showAuth, setShowAuth] = useState(true);
+  const [showAuth, setShowAuth] = useState(false);
   const [showAdmin, setShowAdmin] = useState(false);
   const [showOrders, setShowOrders] = useState(false);
+  const [showWishlist, setShowWishlist] = useState(false);
+  const [showSellerPortal, setShowSellerPortal] = useState(false);
+  const [sellerAfterLogin, setSellerAfterLogin] = useState(false);
   const [showCheckout, setShowCheckout] = useState(false);
   const [orderConfirmation, setOrderConfirmation] =
     useState<OrderConfirmation | null>(null);
@@ -197,6 +240,11 @@ function App() {
 
   const [selectedCategory, setSelectedCategory] = useState<number | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
+  const [minimumPrice, setMinimumPrice] = useState("");
+  const [maximumPrice, setMaximumPrice] = useState("");
+  const [availabilityFilter, setAvailabilityFilter] = useState<
+    "all" | "in-stock" | "out-of-stock"
+  >("all");
   const [productSort, setProductSort] = useState<
     "recommended" | "newest" | "price-low" | "price-high"
   >("recommended");
@@ -249,7 +297,10 @@ function App() {
   );
 
   const refreshProducts = async () => {
-    const response = await fetch(`${API}/api/products`);
+    const token = localStorage.getItem("shopsphere_token");
+    const response = await fetch(`${API}/api/products`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
 
     if (!response.ok) {
       throw new Error("Unable to refresh products");
@@ -261,6 +312,42 @@ function App() {
     return data;
   };
 
+  const refreshMarketplaceProducts = async () => {
+    try {
+      const response = await fetch(`${API}/api/marketplace/products`);
+      if (!response.ok) {
+        throw new Error("Unable to refresh marketplace products");
+      }
+      const data: Product[] = await response.json();
+      setMarketplaceProducts(data);
+      setMarketplaceError("");
+      return data;
+    } catch (error) {
+      setMarketplaceError(
+        error instanceof Error
+          ? error.message
+          : "Unable to load marketplace products.",
+      );
+      throw error;
+    } finally {
+      setMarketplaceLoading(false);
+    }
+  };
+
+  const loadWishlist = async (token: string) => {
+    const response = await fetch(`${API}/api/wishlist/`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.detail || "Unable to load your wishlist");
+    }
+    setWishlistIds(data.items);
+  };
+
+  const resolveImageUrl = (imageUrl?: string | null) =>
+    imageUrl?.startsWith("/") ? `${API}${imageUrl}` : imageUrl ?? null;
+
   const getProductImage = (
     product: Product | undefined,
     variantId?: number | null
@@ -268,11 +355,11 @@ function App() {
     if (!product) return null;
 
     return (
-      product.images?.find(
+      resolveImageUrl(product.images?.find(
         (image) => image.variant_id === (variantId ?? null)
-      )?.image_url ??
-      product.images?.find((image) => image.variant_id === null)?.image_url ??
-      product.image_url ??
+      )?.image_url) ??
+      resolveImageUrl(product.images?.find((image) => image.variant_id === null)?.image_url) ??
+      resolveImageUrl(product.image_url) ??
       null
     );
   };
@@ -711,19 +798,128 @@ function App() {
     await loadOrders();
   };
 
+  const openSellerPortal = () => {
+    setShowCart(false);
+    setShowCheckout(false);
+    setShowOrders(false);
+    setShowWishlist(false);
+    setShowAdmin(false);
+    setSelectedProduct(null);
+    setOrderConfirmation(null);
+    setMobileMenuOpen(false);
+    if (!user || !localStorage.getItem("shopsphere_token")) {
+      setSellerAfterLogin(true);
+      setShowSellerPortal(false);
+      setShowAuth(true);
+      setAuthMode("login");
+      setAuthError("Log in or create an account to start selling.");
+      return;
+    }
+    setShowAuth(false);
+    setShowSellerPortal(true);
+  };
+
+  const openWishlist = async () => {
+    setShowCart(false);
+    setShowCheckout(false);
+    setShowOrders(false);
+    setShowSellerPortal(false);
+    setShowAdmin(false);
+    setShowAuth(false);
+    setSelectedProduct(null);
+    setOrderConfirmation(null);
+    setShowWishlist(true);
+    setMobileMenuOpen(false);
+    const token = localStorage.getItem("shopsphere_token");
+    if (token && user) {
+      try {
+        await loadWishlist(token);
+      } catch (error) {
+        setCartError(
+          error instanceof Error ? error.message : "Unable to load your wishlist."
+        );
+      }
+    } else {
+      setShowWishlist(false);
+      setShowAuth(true);
+      setAuthMode("login");
+      setAuthError("Log in to view your saved plants.");
+    }
+  };
+
+  const toggleWishlist = async (product: Product) => {
+    const token = localStorage.getItem("shopsphere_token");
+    if (!user || !token) {
+      setShowAuth(true);
+      setAuthMode("login");
+      setAuthError("Log in to save plants to your wishlist.");
+      return;
+    }
+    const isSaved = wishlistIds.includes(product.id);
+    try {
+      const response = await fetch(
+        `${API}/api/wishlist/${product.id}`,
+        {
+          method: isSaved ? "DELETE" : "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.detail || "Unable to update your wishlist.");
+      }
+      setWishlistIds((previous) =>
+        isSaved
+          ? previous.filter((id) => id !== product.id)
+          : [...previous, product.id]
+      );
+    } catch (error) {
+      setCartError(
+        error instanceof Error ? error.message : "Unable to update your wishlist."
+      );
+    }
+  };
+
   useEffect(() => {
-    fetch(`${API}/api/products`)
+    const token = localStorage.getItem("shopsphere_token");
+    fetch(`${API}/api/products`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
       .then((response) => response.json())
       .then((data) => setProducts(data))
-      .catch((error) => console.error("Products API error:", error))
-      .finally(() => setLoading(false));
+      .catch((error) => console.error("Products API error:", error));
+
+    fetch(`${API}/api/marketplace/products`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Unable to load Plantora products");
+        return response.json();
+      })
+      .then((data: Product[]) => {
+        setMarketplaceProducts(data);
+        setMarketplaceError("");
+      })
+      .catch((error: unknown) => {
+        console.error("Marketplace API error:", error);
+        setMarketplaceError(
+          error instanceof Error
+            ? error.message
+            : "Unable to load marketplace products.",
+        );
+      })
+      .finally(() => setMarketplaceLoading(false));
 
     fetch(`${API}/api/categories`)
       .then((response) => response.json())
       .then((data) => setCategories(data))
       .catch((error) => console.error("Categories API error:", error));
 
-    const token = localStorage.getItem("shopsphere_token");
+    fetch(`${API}/api/marketplace/categories`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Unable to load Plantora categories");
+        return response.json();
+      })
+      .then((data: Category[]) => setMarketplaceCategories(data))
+      .catch((error) => console.error("Marketplace categories API error:", error));
 
     if (token) {
       fetch(`${API}/api/auth/me`, {
@@ -739,6 +935,9 @@ function App() {
         .then(async (data: Customer) => {
           setUser(data);
           await loadCart(token);
+          void loadWishlist(token).catch((error) =>
+            console.error("Wishlist API error:", error)
+          );
           setShowAuth(false);
         })
         .catch(() => {
@@ -855,7 +1054,10 @@ function App() {
       setShowAuth(false);
       setShowAdmin(false);
       setShowOrders(false);
+      setShowWishlist(false);
+      setShowSellerPortal(false);
       setSelectedProduct(null);
+      await refreshMarketplaceProducts();
     } catch (error) {
       setCartError(
         error instanceof Error ? error.message : "Unable to add product"
@@ -1025,6 +1227,7 @@ function App() {
         loadCart(token),
         loadOrders(),
         refreshProducts(),
+        refreshMarketplaceProducts(),
       ]);
     } catch (error) {
       setCartError(
@@ -1042,23 +1245,50 @@ function App() {
     0
   );
 
-  const filteredProducts = products.filter((product) => {
+  const normalizedSearchTerm = searchTerm.trim().toLowerCase();
+  const filteredProducts = marketplaceProducts.filter((product) => {
     const matchesCategory =
       selectedCategory === null ||
       product.category_id === selectedCategory;
 
-    const matchesSearch = product.name
-      .toLowerCase()
-      .includes(searchTerm.trim().toLowerCase());
+    const categoryName =
+      product.category_name ??
+      marketplaceCategories.find(
+        (category) => category.id === product.category_id,
+      )?.name ??
+      "";
+    const matchesSearch = [
+      product.name,
+      product.description,
+      categoryName,
+      product.seller?.store_name,
+    ].some((value) => value?.toLowerCase().includes(normalizedSearchTerm));
+    const matchesMinimum =
+      minimumPrice === "" || product.price >= Number(minimumPrice);
+    const matchesMaximum =
+      maximumPrice === "" || product.price <= Number(maximumPrice);
+    const matchesAvailability =
+      availabilityFilter === "all" ||
+      (availabilityFilter === "in-stock" && product.stock_quantity > 0) ||
+      (availabilityFilter === "out-of-stock" && product.stock_quantity <= 0);
 
-    return matchesCategory && matchesSearch;
+    return (
+      matchesCategory &&
+      matchesSearch &&
+      matchesMinimum &&
+      matchesMaximum &&
+      matchesAvailability
+    );
   });
 
   const sortedProducts = [...filteredProducts].sort((first, second) => {
     if (productSort === "newest") return second.id - first.id;
     if (productSort === "price-low") return first.price - second.price;
     if (productSort === "price-high") return second.price - first.price;
-    return first.id - second.id;
+    return (
+      (second.units_sold ?? 0) - (first.units_sold ?? 0) ||
+      first.id - second.id
+    );
   });
 
   // Registration and automatic login.
@@ -1138,12 +1368,18 @@ function App() {
 
       // Step 5: Load the customer's cart.
       await loadCart(token);
+      void loadWishlist(token).catch((error) =>
+        console.error("Wishlist API error:", error)
+      );
 
       // Step 6: Open the homepage.
       setShowAuth(false);
       setShowCart(false);
       setShowOrders(false);
-              setSelectedProduct(null);
+      setShowWishlist(false);
+      setShowSellerPortal(sellerAfterLogin);
+      setSellerAfterLogin(false);
+      setSelectedProduct(null);
       setShowAdmin(false);
 
       setAuthName("");
@@ -1169,6 +1405,7 @@ function App() {
     setUser(null);
     setCart([]);
     setCartTotal(0);
+    setWishlistIds([]);
     setCartError("");
     setOrders([]);
     setOrdersError("");
@@ -1177,7 +1414,10 @@ function App() {
     setShowAdmin(false);
     setShowCart(false);
     setShowOrders(false);
-              setSelectedProduct(null);
+    setShowWishlist(false);
+    setShowSellerPortal(false);
+    setSellerAfterLogin(false);
+    setSelectedProduct(null);
 
     setAuthMode("login");
     setAuthName("");
@@ -1586,16 +1826,24 @@ function App() {
             setShowCart(false);
             setShowCheckout(false);
             setShowOrders(false);
+            setShowWishlist(false);
+            setShowSellerPortal(false);
             setShowAdmin(false);
             setOrderConfirmation(null);
             setSelectedProduct(null);
           }}
         >
-          ShopSphere
+          <Leaf size={22} aria-hidden="true" />
+          <span>Plantora</span>
         </button>
 
         <div className="search">
+          <label className="form-field-visually-hidden" htmlFor="product-search">
+            Search products
+          </label>
           <input
+            id="product-search"
+            name="search_term"
             type="text"
             placeholder="Search products..."
             value={searchTerm}
@@ -1605,6 +1853,8 @@ function App() {
               setShowAuth(false);
               setShowAdmin(false);
               setShowOrders(false);
+              setShowWishlist(false);
+              setShowSellerPortal(false);
               setShowCheckout(false);
               setOrderConfirmation(null);
               setSelectedProduct(null);
@@ -1655,7 +1905,7 @@ function App() {
               setSelectedProduct(null);
             }}
           >
-            Products
+            Buy Plants
           </a>
 
           <a
@@ -1665,6 +1915,8 @@ function App() {
               setShowAuth(false);
               setShowAdmin(false);
               setShowOrders(false);
+              setShowWishlist(false);
+              setShowSellerPortal(false);
               setShowCheckout(false);
               setOrderConfirmation(null);
               setMobileMenuOpen(false);
@@ -1672,6 +1924,15 @@ function App() {
             }}
           >
             Categories
+          </a>
+          <a
+            href="#sell-plants"
+            onClick={(event) => {
+              event.preventDefault();
+              openSellerPortal();
+            }}
+          >
+            Sell Plants
           </a>
         </nav>
 
@@ -1696,13 +1957,26 @@ function App() {
             </button>
           )}
 
+          {user && (
+            <button
+              aria-label="My Wishlist"
+              title="My Wishlist"
+              onClick={() => void openWishlist()}
+            >
+              <Heart />
+            </button>
+          )}
+
           <button
             aria-label="Customer account"
+            title={user ? "My Account" : "Login"}
             onClick={() => {
               setShowAuth(!showAuth);
               setShowCart(false);
               setShowAdmin(false);
               setShowOrders(false);
+              setShowWishlist(false);
+              setShowSellerPortal(false);
               setShowCheckout(false);
               setOrderConfirmation(null);
               setMobileMenuOpen(false);
@@ -1716,11 +1990,15 @@ function App() {
 
           <button
             className="cart-icon"
+            aria-label="Cart"
+            title="Cart"
             onClick={async () => {
               setShowCart(true);
               setShowAuth(false);
               setShowAdmin(false);
               setShowOrders(false);
+              setShowWishlist(false);
+              setShowSellerPortal(false);
               setShowCheckout(false);
               setOrderConfirmation(null);
               setMobileMenuOpen(false);
@@ -1780,8 +2058,8 @@ function App() {
             <>
               <div className="auth-visual">
                 <img
-                  src="https://images.unsplash.com/photo-1483985988355-763728e1935b?auto=format&fit=crop&w=1800&q=85"
-                  alt="Friends enjoying a fashion shopping trip"
+                  src="https://images.unsplash.com/photo-1485955900006-10f4d324d411?auto=format&fit=crop&w=1800&q=85"
+                  alt="Lush green houseplants in a bright home"
                   onError={(event) => {
                     event.currentTarget.style.display = "none";
                   }}
@@ -1789,23 +2067,23 @@ function App() {
                 <div className="auth-visual-content">
                   <div className="auth-visual-brand">
                     <span className="auth-brand-icon">
-                      <ShoppingBag size={20} />
+                      <Leaf size={20} />
                     </span>
-                    <span>ShopSphere</span>
+                    <span>Plantora</span>
                   </div>
                   <div className="auth-visual-copy">
                     <p className="auth-visual-eyebrow">
-                      A LITTLE JOY IN EVERY DISCOVERY
+                      BRING NATURE HOME
                     </p>
-                    <h2>Find the things that feel like you.</h2>
+                    <h2>Make room for a little more green.</h2>
                     <p>
-                      Thoughtful finds, everyday favorites, and a more
-                      delightful way to shop.
+                      Discover beautiful indoor plants and thoughtful essentials
+                      for creating a greener, calmer home.
                     </p>
                   </div>
                   <div className="auth-visual-caption">
                     <span className="auth-caption-line" />
-                    <span>Make room for something wonderful.</span>
+                    <span>Find your new favorite leafy companion.</span>
                   </div>
                 </div>
               </div>
@@ -1814,15 +2092,15 @@ function App() {
                 <div className="auth-panel-inner">
                   <div className="auth-panel-brand">
                     <span className="auth-brand-icon">
-                      <ShoppingBag size={18} />
+                      <Leaf size={18} />
                     </span>
-                    <span>ShopSphere</span>
+                    <span>Plantora</span>
                   </div>
                   <div className="auth-card">
                     <p className="auth-form-eyebrow">
                       {authMode === "login"
-                        ? "YOUR SHOPPING, YOUR WAY"
-                        : "JOIN THE COMMUNITY"}
+                        ? "YOUR GREENER HOME STARTS HERE"
+                        : "GROW WITH PLANTORA"}
                     </p>
                     <h2>
                       {authMode === "login"
@@ -1830,7 +2108,7 @@ function App() {
                         : "Create your account"}
                     </h2>
                     <p className="auth-form-subtitle">
-                      Discover something you'll love today.
+                      Find a little more room for nature.
                     </p>
 
                     {authError && (
@@ -1847,11 +2125,13 @@ function App() {
 
                     <form className="auth-form" onSubmit={handleAuthSubmit}>
                       {authMode === "register" && (
-                        <label className="auth-field">
+                        <label className="auth-field" htmlFor="auth-full-name">
                           <span>Full name</span>
                           <span className="auth-input-wrap">
                             <UserRound size={18} aria-hidden="true" />
                             <input
+                              id="auth-full-name"
+                              name="name"
                               type="text"
                               placeholder="Your name"
                               value={authName}
@@ -1865,11 +2145,13 @@ function App() {
                         </label>
                       )}
 
-                      <label className="auth-field">
+                      <label className="auth-field" htmlFor="auth-email">
                         <span>Email address</span>
                         <span className="auth-input-wrap">
                           <Mail size={18} aria-hidden="true" />
                           <input
+                            id="auth-email"
+                            name="email"
                             type="email"
                             placeholder="you@example.com"
                             value={authEmail}
@@ -1880,11 +2162,13 @@ function App() {
                         </span>
                       </label>
 
-                      <label className="auth-field">
+                      <label className="auth-field" htmlFor="auth-password">
                         <span>Password</span>
                         <span className="auth-input-wrap auth-password-wrap">
                           <LockKeyhole size={18} aria-hidden="true" />
                           <input
+                            id="auth-password"
+                            name="password"
                             type={showAuthPassword ? "text" : "password"}
                             placeholder="Enter your password"
                             value={authPassword}
@@ -1953,7 +2237,7 @@ function App() {
                     </p>
                   </div>
                   <p className="auth-panel-footnote">
-                    A little more you, in every good find.
+                    Bring Nature Home
                   </p>
                 </div>
               </div>
@@ -2129,6 +2413,20 @@ function App() {
                               <p>
                                 <strong>{item.product_name}</strong>
                               </p>
+                              {item.seller?.store_name && (
+                                <p>
+                                  <strong>Seller:</strong> {item.seller.store_name}
+                                  {item.seller.location
+                                    ? ` · ${item.seller.location}`
+                                    : ""}
+                                </p>
+                              )}
+                              {item.fulfillment_status && (
+                                <p>
+                                  <strong>Item fulfilment:</strong>{" "}
+                                  {item.fulfillment_status.toUpperCase()}
+                                </p>
+                              )}
                               {(item.colour_name || item.size_name) && (
                                 <p>
                                   {item.colour_name
@@ -2179,7 +2477,12 @@ function App() {
       ) : showAdmin && user?.role === "admin" ? (
         <section className="products admin-section">
           <h2>Admin Dashboard</h2>
-          <p>Manage your ShopSphere store</p>
+          <p>Manage your Plantora store</p>
+
+          <SellerAdminPanel
+            api={API}
+            token={localStorage.getItem("shopsphere_token") ?? ""}
+          />
 
           <div className="admin-card">
             <h3>
@@ -2200,8 +2503,10 @@ function App() {
               className="auth-form"
               onSubmit={handleProductSubmit}
             >
-              <label>Product Name</label>
+              <label htmlFor="admin-product-name">Product Name</label>
               <input
+                id="admin-product-name"
+                name="product_name"
                 type="text"
                 placeholder="Enter product name"
                 value={productName}
@@ -2211,8 +2516,10 @@ function App() {
                 required
               />
 
-              <label>Price (₹)</label>
+              <label htmlFor="admin-product-price">Price (₹)</label>
               <input
+                id="admin-product-price"
+                name="product_price"
                 type="number"
                 placeholder="Enter product price"
                 value={productPrice}
@@ -2222,16 +2529,20 @@ function App() {
                 required
               />
 
-              <label>Description</label>
+              <label htmlFor="admin-product-description">Description</label>
               <textarea
+                id="admin-product-description"
+                name="product_description"
                 placeholder="Enter product description"
                 value={productDescription}
                 onChange={(e) => setProductDescription(e.target.value)}
                 maxLength={500}
               />
 
-              <label>Product Image URL</label>
+              <label htmlFor="admin-product-image-url">Product Image URL</label>
               <input
+                id="admin-product-image-url"
+                name="product_image_url"
                 type="url"
                 placeholder="Paste product image URL"
                 value={productImageUrl}
@@ -2239,8 +2550,10 @@ function App() {
                 maxLength={500}
               />
 
-              <label>Category</label>
+              <label htmlFor="admin-product-category">Category</label>
               <select
+                id="admin-product-category"
+                name="product_category"
                 value={productCategory}
                 onChange={(e) => setProductCategory(e.target.value)}
               >
@@ -2253,8 +2566,10 @@ function App() {
                 ))}
               </select>
 
-              <label>Initial Stock Quantity</label>
+              <label htmlFor="admin-product-stock">Initial Stock Quantity</label>
               <input
+                id="admin-product-stock"
+                name="product_stock"
                 type="number"
                 placeholder="Enter stock quantity"
                 value={productStock}
@@ -2369,6 +2684,7 @@ function App() {
                               Colour name (optional)
                               <input
                                 id={`variant-colour-${product.id}`}
+                                name="variant_colour_name"
                                 value={variantColourName}
                                 onChange={(event) =>
                                   setVariantColourName(event.target.value)
@@ -2381,6 +2697,7 @@ function App() {
                               Size (optional)
                               <input
                                 id={`variant-size-${product.id}`}
+                                name="variant_size_name"
                                 value={variantSizeName}
                                 onChange={(event) =>
                                   setVariantSizeName(event.target.value)
@@ -2395,6 +2712,7 @@ function App() {
                                 Colour swatch
                                 <input
                                   id={`variant-colour-hex-${product.id}`}
+                                  name="variant_colour_hex"
                                   type="color"
                                   value={variantColourHex}
                                   onChange={(event) =>
@@ -2408,6 +2726,7 @@ function App() {
                               Stock for this option
                               <input
                                 id={`variant-stock-${product.id}`}
+                                name="variant_initial_stock"
                                 type="number"
                                 min="0"
                                 step="1"
@@ -2556,10 +2875,13 @@ function App() {
                                   {getStockStatus(variant.stock_quantity)}
                                 </small>
                               </div>
-                              <label htmlFor={`variant-stock-${variant.id}`}>
+                              <label
+                                htmlFor={`inventory-variant-stock-${variant.id}`}
+                              >
                                 Stock
                                 <input
-                                  id={`variant-stock-${variant.id}`}
+                                  id={`inventory-variant-stock-${variant.id}`}
+                                  name={`variant_stock_${variant.id}`}
                                   type="number"
                                   min="0"
                                   step="1"
@@ -2597,6 +2919,7 @@ function App() {
 
                         <input
                           id={`stock-${product.id}`}
+                          name={`stock_quantity_${product.id}`}
                           type="number"
                           min="0"
                           step="1"
@@ -2657,9 +2980,11 @@ function App() {
               className="auth-form"
               onSubmit={handleCategorySubmit}
             >
-              <label>Category Name</label>
+              <label htmlFor="admin-category-name">Category Name</label>
 
               <input
+                id="admin-category-name"
+                name="category_name"
                 type="text"
                 placeholder="Enter category name"
                 value={categoryName}
@@ -2777,6 +3102,12 @@ function App() {
                         {item.size_name ? ` · Size ${item.size_name}` : ""}
                         {" — "}Quantity: {item.quantity}
                         {" — "}₹{item.price.toLocaleString("en-IN")} each
+                        {item.seller_name
+                          ? ` · Seller: ${item.seller_name} (#${item.seller_id})`
+                          : ""}
+                        {item.fulfillment_status
+                          ? ` · Fulfilment: ${item.fulfillment_status}`
+                          : ""}
                       </p>
                     ))}
 
@@ -2786,6 +3117,7 @@ function App() {
 
                     <select
                       id={`order-status-${order.order_id}`}
+                      name={`order_status_${order.order_id}`}
                       value={order.status}
                       onChange={(event) =>
                         handleOrderStatusChange(
@@ -2827,6 +3159,97 @@ function App() {
             Back to Home
           </button>
         </section>
+      ) : showWishlist ? (
+        <section className="products wishlist-section">
+          <div className="product-list-heading">
+            <div>
+              <p className="product-detail-label">YOUR SAVED GREENS</p>
+              <h2>My Wishlist</h2>
+              <p>Keep the plants you love close by.</p>
+            </div>
+          </div>
+          {cartError && <p className="auth-error" role="alert">{cartError}</p>}
+          {wishlistIds.length === 0 ? (
+            <div className="seller-empty">
+              <Heart size={28} />
+              <h3>Your wishlist is waiting to grow</h3>
+              <p>Save a plant from the marketplace and it will appear here.</p>
+              <button
+                type="button"
+                className="shop-btn"
+                onClick={() => {
+                  setShowWishlist(false);
+                  document.getElementById("products")?.scrollIntoView({
+                    behavior: "smooth",
+                  });
+                }}
+              >
+                Explore Plants
+              </button>
+            </div>
+          ) : marketplaceProducts.filter((product) =>
+              wishlistIds.includes(product.id)
+            ).length === 0 ? (
+            <p>Your saved plants are currently unavailable.</p>
+          ) : (
+            <div className="product-grid">
+              {marketplaceProducts
+                .filter((product) => wishlistIds.includes(product.id))
+                .map((product) => (
+                  <article className="product-card" key={product.id}>
+                    {product.image_url ? (
+                      <img
+                        className="product-image"
+                        src={resolveImageUrl(product.image_url) ?? undefined}
+                        alt={product.name}
+                      />
+                    ) : (
+                      <div className="product-image image-placeholder">
+                        {product.name}
+                      </div>
+                    )}
+                    <h3>{product.name}</h3>
+                    <p>₹{product.price.toLocaleString("en-IN")}</p>
+                    <div className="product-card-actions">
+                      <button
+                        type="button"
+                        className="product-view-button"
+                        onClick={() => {
+                          setShowWishlist(false);
+                          openProduct(product);
+                        }}
+                      >
+                        View Details
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void toggleWishlist(product)}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </article>
+                ))}
+            </div>
+          )}
+        </section>
+      ) : showSellerPortal && user ? (
+        <SellerPortal
+          api={API}
+          token={localStorage.getItem("shopsphere_token") ?? ""}
+          categories={marketplaceCategories}
+          onBackToShop={() => {
+            setShowSellerPortal(false);
+            setShowAuth(false);
+            void refreshMarketplaceProducts().catch((error: unknown) =>
+              setCartError(
+                error instanceof Error
+                  ? error.message
+                  : "Unable to refresh the Plantora marketplace.",
+              ),
+            );
+          }}
+        />
       ) : selectedProduct ? (
         <section className="product-detail-section">
           <button
@@ -2842,7 +3265,7 @@ function App() {
               <div className="product-detail-image">
                 {activeImage ? (
                   <img
-                    src={activeImage.image_url}
+                    src={resolveImageUrl(activeImage.image_url) ?? undefined}
                     alt={`${selectedProduct.name}${selectedVariant?.colour_name ? ` - ${selectedVariant.colour_name}` : ""}${selectedVariant?.size_name ? ` - size ${selectedVariant.size_name}` : ""}`}
                     onError={(event) => {
                       event.currentTarget.style.display = "none";
@@ -2866,7 +3289,11 @@ function App() {
                       aria-label={`View product image ${index + 1}`}
                       aria-pressed={index === selectedImageIndex}
                     >
-                      <img src={image.image_url} alt="" loading="lazy" />
+                      <img
+                        src={resolveImageUrl(image.image_url) ?? undefined}
+                        alt=""
+                        loading="lazy"
+                      />
                     </button>
                   ))}
                 </div>
@@ -2874,13 +3301,41 @@ function App() {
             </div>
 
             <div className="product-detail-info">
-              <p className="product-detail-label">SHOPSPHERE PRODUCT</p>
+              <p className="product-detail-label">
+                {selectedProduct.product_type === "gardening_product"
+                  ? "PLANTORA GARDENING ESSENTIAL"
+                  : "PLANTORA PLANT"}
+              </p>
 
               <h2>{selectedProduct.name}</h2>
 
               <p className="product-detail-price">
                 ₹{selectedProduct.price.toLocaleString("en-IN")}
+                {selectedProduct.original_price &&
+                  selectedProduct.original_price > selectedProduct.price && (
+                    <del>
+                      ₹{selectedProduct.original_price.toLocaleString("en-IN")}
+                    </del>
+                  )}
               </p>
+              <button
+                type="button"
+                className="product-detail-wishlist"
+                aria-pressed={wishlistIds.includes(selectedProduct.id)}
+                onClick={() => void toggleWishlist(selectedProduct)}
+              >
+                <Heart
+                  size={17}
+                  fill={
+                    wishlistIds.includes(selectedProduct.id)
+                      ? "currentColor"
+                      : "none"
+                  }
+                />
+                {wishlistIds.includes(selectedProduct.id)
+                  ? "Saved to Wishlist"
+                  : "Save to Wishlist"}
+              </button>
 
               <div className="product-detail-divider" />
 
@@ -2986,10 +3441,72 @@ function App() {
                   "No description is available for this product yet."}
               </p>
 
+              {selectedProduct.seller && (
+                <div className="seller-mini-card">
+                  <span className="seller-mini-icon"><Leaf size={18} /></span>
+                  <div>
+                    <strong>{selectedProduct.seller.store_name}</strong>
+                    <span>
+                      {selectedProduct.location || selectedProduct.seller.location}
+                    </span>
+                    {selectedProduct.seller.description && (
+                      <p>{selectedProduct.seller.description}</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {selectedProduct.product_type === "plant" &&
+                (selectedProduct.plant_type ||
+                  selectedProduct.sunlight_requirements ||
+                  selectedProduct.watering_requirements ||
+                  selectedProduct.care_difficulty ||
+                  selectedProduct.plant_size ||
+                  selectedProduct.botanical_name ||
+                  selectedProduct.care_instructions) && (
+                  <div className="plant-care-guide">
+                    <h3>Plant care guide</h3>
+                    {selectedProduct.botanical_name && (
+                      <p><strong>Botanical name:</strong> {selectedProduct.botanical_name}</p>
+                    )}
+                    {selectedProduct.plant_type && (
+                      <p><strong>Plant type:</strong> {selectedProduct.plant_type}</p>
+                    )}
+                    {selectedProduct.sunlight_requirements && (
+                      <p><strong>Sunlight:</strong> {selectedProduct.sunlight_requirements}</p>
+                    )}
+                    {selectedProduct.watering_requirements && (
+                      <p><strong>Watering:</strong> {selectedProduct.watering_requirements}</p>
+                    )}
+                    {selectedProduct.suitable_location && (
+                      <p><strong>Suitable location:</strong> {selectedProduct.suitable_location}</p>
+                    )}
+                    {selectedProduct.care_difficulty && (
+                      <p><strong>Care level:</strong> {selectedProduct.care_difficulty}</p>
+                    )}
+                    {selectedProduct.plant_size && (
+                      <p><strong>Plant size:</strong> {selectedProduct.plant_size}</p>
+                    )}
+                    {selectedProduct.care_instructions && (
+                      <p><strong>Care instructions:</strong> {selectedProduct.care_instructions}</p>
+                    )}
+                  </div>
+                )}
+
+              {selectedProduct.product_type === "gardening_product" && (
+                <div className="plant-care-guide">
+                  <h3>Product details</h3>
+                  {selectedProduct.material && <p><strong>Material:</strong> {selectedProduct.material}</p>}
+                  {selectedProduct.plant_size && <p><strong>Size:</strong> {selectedProduct.plant_size}</p>}
+                  {selectedProduct.usage && <p><strong>Use:</strong> {selectedProduct.usage}</p>}
+                </div>
+              )}
+
               <div className="product-detail-meta">
                 <p>
                   <strong>Category:</strong>{" "}
-                  {categories.find(
+                  {selectedProduct.category_name ||
+                    marketplaceCategories.find(
                     (category) => category.id === selectedProduct.category_id
                   )?.name || "Uncategorized"}
                 </p>
@@ -3014,6 +3531,18 @@ function App() {
                     <strong>Items available:</strong> {selectedStock}
                   </p>
                 )}
+                {selectedProduct.delivery_available !== false && (
+                  <p>
+                    <strong>Estimated dispatch:</strong>{" "}
+                    {selectedProduct.estimated_dispatch_days ?? 3} days
+                  </p>
+                )}
+                {selectedProduct.delivery_charge !== undefined && (
+                  <p>
+                    <strong>Delivery charge:</strong>{" "}
+                    ₹{selectedProduct.delivery_charge.toLocaleString("en-IN")}
+                  </p>
+                )}
               </div>
 
               {cartError && <p className="auth-error">{cartError}</p>}
@@ -3035,6 +3564,7 @@ function App() {
                   </button>
                   <input
                     id="product-quantity"
+                    name="quantity"
                     type="number"
                     min="1"
                     max={availableProductQuantity}
@@ -3170,6 +3700,11 @@ function App() {
                           {item.colour_name && <small>{item.colour_name}</small>}
                           {item.size_name && <small>Size: {item.size_name}</small>}
                           <small>Quantity: {item.quantity}</small>
+                          {item.is_available === false && (
+                            <small className="cart-unavailable">
+                              No longer available in Plantora
+                            </small>
+                          )}
                         </div>
                       </div>
                       <strong>
@@ -3196,7 +3731,7 @@ function App() {
                 </div>
                 <p className="payment-disclaimer">
                   This is a demonstration checkout. Selecting this option
-                  places an order through ShopSphere’s existing order API;
+                  places an order through Plantora’s existing order service;
                   it does not process a real payment.
                 </p>
                 <button
@@ -3277,6 +3812,11 @@ function App() {
                           ₹{item.price.toLocaleString("en-IN")} each
                         </p>
                         <small>{item.stock_quantity} in stock</small>
+                        {item.is_available === false && (
+                          <p className="cart-unavailable">
+                            This product is no longer available in Plantora.
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -3355,6 +3895,10 @@ function App() {
                     checkoutLoading ||
                     cartLoading ||
                     cart.length === 0 ||
+                    cart.some((item) => item.is_available === false) ||
+                    cart.some(
+                      (item) => item.is_available === false
+                    ) ||
                     cart.some(
                       (item) => item.quantity > item.stock_quantity
                     )
@@ -3377,13 +3921,13 @@ function App() {
         <main className="storefront">
           <section className="hero">
             <div>
-              <p className="tagline">THE GOOD STUFF, ALL IN ONE PLACE</p>
+              <p className="tagline">BRING NATURE HOME</p>
 
-              <h2>Find your new favorite.</h2>
+              <h2>Bring Nature Home</h2>
 
               <p>
-                Thoughtful finds for your everyday, curated to make the little
-                moments feel special.
+                Discover beautiful indoor plants and thoughtful essentials to
+                create a greener, calmer space you’ll love coming home to.
               </p>
 
               <button
@@ -3397,14 +3941,45 @@ function App() {
                     ?.scrollIntoView({ behavior: "smooth" });
                 }}
               >
-                Shop Now
+                Shop Plants
               </button>
             </div>
           </section>
 
+          <section className="marketplace-paths" aria-label="Explore Plantora">
+            <article className="marketplace-path buy-path">
+              <span className="marketplace-path-kicker">FOR YOUR HOME & GARDEN</span>
+              <h2>Find Your Perfect Plant.</h2>
+              <p>Explore beautiful plants, pots and gardening essentials.</p>
+              <button
+                type="button"
+                className="shop-btn"
+                onClick={() =>
+                  document.getElementById("products")?.scrollIntoView({
+                    behavior: "smooth",
+                  })
+                }
+              >
+                Explore Plants
+              </button>
+            </article>
+            <article className="marketplace-path sell-path" id="sell-plants">
+              <span className="marketplace-path-kicker">GROW YOUR GARDENING BUSINESS</span>
+              <h2>Share Your Plants With The World.</h2>
+              <p>Turn your love for gardening into a selling opportunity.</p>
+              <button
+                type="button"
+                className="shop-btn"
+                onClick={openSellerPortal}
+              >
+                Start Selling
+              </button>
+            </article>
+          </section>
+
           <section className="products" id="categories">
             <h2>Shop by Category</h2>
-            <p>Explore products by category</p>
+            <p>Find the perfect plants to bring every corner to life.</p>
 
             <div className="category-list">
               <button
@@ -3414,7 +3989,7 @@ function App() {
                 All Products
               </button>
 
-              {categories.map((category) => (
+              {marketplaceCategories.map((category) => (
                 <button
                   key={category.id}
                   className={
@@ -3430,9 +4005,9 @@ function App() {
 
           <section className="storefront-promo">
             <div>
-              <p className="product-detail-label">A LITTLE SOMETHING SPECIAL</p>
-              <h2>Find the pieces that feel like you.</h2>
-              <p>Thoughtful everyday finds, all in one place.</p>
+              <p className="product-detail-label">A LITTLE MORE GREEN</p>
+              <h2>Make space for your next favorite plant.</h2>
+              <p>Thoughtfully chosen plants to help your home feel more alive.</p>
               <button
                 type="button"
                 className="shop-btn"
@@ -3442,8 +4017,21 @@ function App() {
                     ?.scrollIntoView({ behavior: "smooth" })
                 }
               >
-                Explore the collection
+                Explore Plants
               </button>
+            </div>
+          </section>
+
+          <section className="why-plantora">
+            <div>
+              <span className="seller-kicker">A LITTLE MORE NATURE, EVERY DAY</span>
+              <h2>Good things grow here.</h2>
+              <p>Discover thoughtfully selected plants, practical care details, and independent growers who love what they do.</p>
+            </div>
+            <div className="why-plantora-points">
+              <span><Leaf size={18} /> Plant-first marketplace</span>
+              <span><CheckCircle2 size={18} /> Clear stock and care details</span>
+              <span><Package size={18} /> Independent seller stores</span>
             </div>
           </section>
 
@@ -3453,34 +4041,84 @@ function App() {
                 <h2>
                   {productSort === "newest"
                     ? "Latest Arrivals"
-                    : "Shop the Collection"}
+                    : "Featured Plants"}
                 </h2>
-                <p>Explore products selected from our current catalogue.</p>
+                <p>Meet the leafy favorites selected for your home.</p>
               </div>
-              <label>
-                Sort by
-                <select
-                  value={productSort}
-                  onChange={(event) =>
-                    setProductSort(
-                      event.target.value as
-                        | "recommended"
-                        | "newest"
-                        | "price-low"
-                        | "price-high"
-                    )
-                  }
-                >
-                  <option value="recommended">Recommended</option>
-                  <option value="newest">Latest arrivals</option>
-                  <option value="price-low">Price: low to high</option>
-                  <option value="price-high">Price: high to low</option>
-                </select>
-              </label>
+              <div className="marketplace-filters">
+                <label htmlFor="marketplace-minimum-price">
+                  Min price
+                  <input
+                    id="marketplace-minimum-price"
+                    name="minimum_price"
+                    type="number"
+                    min="0"
+                    value={minimumPrice}
+                    onChange={(event) => setMinimumPrice(event.target.value)}
+                    aria-label="Minimum price"
+                  />
+                </label>
+                <label htmlFor="marketplace-maximum-price">
+                  Max price
+                  <input
+                    id="marketplace-maximum-price"
+                    name="maximum_price"
+                    type="number"
+                    min="0"
+                    value={maximumPrice}
+                    onChange={(event) => setMaximumPrice(event.target.value)}
+                    aria-label="Maximum price"
+                  />
+                </label>
+                <label htmlFor="marketplace-availability">
+                  Availability
+                  <select
+                    id="marketplace-availability"
+                    name="availability"
+                    value={availabilityFilter}
+                    onChange={(event) =>
+                      setAvailabilityFilter(
+                        event.target.value as
+                          | "all"
+                          | "in-stock"
+                          | "out-of-stock"
+                      )
+                    }
+                  >
+                    <option value="all">All stock</option>
+                    <option value="in-stock">In stock</option>
+                    <option value="out-of-stock">Out of stock</option>
+                  </select>
+                </label>
+                <label htmlFor="marketplace-sort">
+                  Sort by
+                  <select
+                    id="marketplace-sort"
+                    name="sort"
+                    value={productSort}
+                    onChange={(event) =>
+                      setProductSort(
+                        event.target.value as
+                          | "recommended"
+                          | "newest"
+                          | "price-low"
+                          | "price-high"
+                      )
+                    }
+                  >
+                    <option value="recommended">Best sellers</option>
+                    <option value="newest">Latest arrivals</option>
+                    <option value="price-low">Price: low to high</option>
+                    <option value="price-high">Price: high to low</option>
+                  </select>
+                </label>
+              </div>
             </div>
 
-            {loading ? (
+            {marketplaceLoading ? (
               <p>Loading products...</p>
+            ) : marketplaceError ? (
+              <p className="auth-error" role="alert">{marketplaceError}</p>
             ) : sortedProducts.length === 0 ? (
               <p>No products found. Try another search.</p>
             ) : (
@@ -3508,7 +4146,7 @@ function App() {
             >
                         {product.image_url ? (
                           <img
-                            src={product.image_url}
+                            src={resolveImageUrl(product.image_url) ?? undefined}
                             alt={product.name}
                             loading="lazy"
                             onError={(event) => {
@@ -3521,6 +4159,47 @@ function App() {
                           </span>
                         )}
                       </div>
+                      {(product.images?.length ?? 0) > 1 && (
+                        <div
+                          className="product-card-gallery"
+                          aria-label={`${product.images?.length} photos of ${product.name}`}
+                        >
+                          {product.images?.map((image, index) => (
+                            <button
+                              key={`${image.id ?? image.image_url}-${index}`}
+                              type="button"
+                              aria-label={`View ${product.name} photo ${index + 1}`}
+                              onClick={() => openProduct(product)}
+                            >
+                              <img
+                                src={resolveImageUrl(image.image_url) ?? undefined}
+                                alt=""
+                                loading="lazy"
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        className="product-wishlist-button"
+                        aria-label={
+                          wishlistIds.includes(product.id)
+                            ? `Remove ${product.name} from wishlist`
+                            : `Save ${product.name} to wishlist`
+                        }
+                        aria-pressed={wishlistIds.includes(product.id)}
+                        onClick={() => void toggleWishlist(product)}
+                      >
+                        <Heart
+                          size={18}
+                          fill={
+                            wishlistIds.includes(product.id)
+                              ? "currentColor"
+                              : "none"
+                          }
+                        />
+                      </button>
 
                       <h3>
               <button
@@ -3535,6 +4214,11 @@ function App() {
                       <p>
                         ₹{product.price.toLocaleString("en-IN")}
                       </p>
+                      {product.seller && (
+                        <small className="product-seller-name">
+                          From {product.seller.store_name}
+                        </small>
+                      )}
 
                       <div className="product-stock">
                         <span
@@ -3593,13 +4277,13 @@ function App() {
         <footer className="site-footer">
           <div className="footer-brand">
             <span className="footer-brand-mark">
-              <ShoppingBag size={18} />
+              <Leaf size={18} />
             </span>
-            <span>ShopSphere</span>
-            <p>Find the things that feel like you.</p>
+            <span>Plantora</span>
+            <p>Bring Nature Home</p>
           </div>
           <p className="footer-copyright">
-            © {new Date().getFullYear()} ShopSphere. All rights reserved.
+            © {new Date().getFullYear()} Plantora. All rights reserved.
           </p>
           <button
             type="button"

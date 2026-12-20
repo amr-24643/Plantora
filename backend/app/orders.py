@@ -6,11 +6,15 @@ from .database import get_db
 from .models import (
     Cart,
     CartItem,
+    MarketplaceListing,
     Product,
     ProductVariant,
     Order,
     OrderItem,
+    SellerOrderItem,
+    SellerProfile,
 )
+from .marketplace import is_marketplace_product_visible
 from .security import get_current_user
 
 
@@ -77,6 +81,12 @@ def place_order(
                 raise HTTPException(
                     status_code=404,
                     detail=f"Product {item.product_id} not found"
+                )
+
+            if not is_marketplace_product_visible(db, product.id):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"{product.name} is no longer available in Plantora.",
                 )
 
             if item.quantity <= 0:
@@ -179,15 +189,28 @@ def place_order(
             else:
                 product.stock_quantity -= quantity
 
-            db.add(
-                OrderItem(
-                    order_id=new_order.id,
-                    product_id=product.id,
-                    variant_id=variant.id if variant else None,
-                    quantity=quantity,
-                    price=item["price"]
-                )
+            order_item = OrderItem(
+                order_id=new_order.id,
+                product_id=product.id,
+                variant_id=variant.id if variant else None,
+                quantity=quantity,
+                price=item["price"],
             )
+            db.add(order_item)
+            db.flush()
+
+            listing = (
+                db.query(MarketplaceListing)
+                .filter(MarketplaceListing.product_id == product.id)
+                .first()
+            )
+            if listing:
+                db.add(
+                    SellerOrderItem(
+                        order_item_id=order_item.id,
+                        seller_id=listing.seller_id,
+                    )
+                )
 
         for item in cart_items:
             db.delete(item)
@@ -269,6 +292,29 @@ def get_my_orders(
                 "quantity": item.quantity,
                 "price": item.price
             })
+            seller_item = (
+                db.query(SellerOrderItem)
+                .filter(SellerOrderItem.order_item_id == item.id)
+                .first()
+            )
+            seller_profile = (
+                db.query(SellerProfile)
+                .filter(SellerProfile.user_id == seller_item.seller_id)
+                .first()
+                if seller_item
+                else None
+            )
+            products[-1]["seller"] = (
+                {
+                    "store_name": seller_profile.store_name,
+                    "location": seller_profile.location,
+                }
+                if seller_profile
+                else None
+            )
+            products[-1]["fulfillment_status"] = (
+                seller_item.fulfillment_status if seller_item else None
+            )
 
         result.append({
             "order_id": order.id,

@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import User
+from ..models import User, UserAccountStatus
 from ..schemas import UserCreate, UserLogin, UserResponse, TokenResponse
 
 from ..security import (
@@ -67,6 +67,17 @@ def login(user_data: UserLogin, db: Session = Depends(get_db)):
         raise HTTPException(
             status_code=401,
             detail="Invalid email or password"
+        )
+
+    account_status = (
+        db.query(UserAccountStatus)
+        .filter(UserAccountStatus.user_id == user.id)
+        .first()
+    )
+    if account_status and account_status.status == "suspended":
+        raise HTTPException(
+            status_code=403,
+            detail="This account has been suspended.",
         )
 
     access_token = create_access_token(

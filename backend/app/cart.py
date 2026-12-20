@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from .database import get_db
 from .models import Cart, CartItem, Product, ProductVariant
+from .marketplace import is_marketplace_product_visible
 from .security import get_current_user
 
 router = APIRouter(prefix="/api/cart", tags=["Shopping Cart"])
@@ -35,6 +36,9 @@ def get_product_or_404(db: Session, product_id: int):
     )
 
     if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    if not is_marketplace_product_visible(db, product.id):
         raise HTTPException(status_code=404, detail="Product not found")
 
     return product
@@ -120,13 +124,18 @@ def view_cart(
     total = 0.0
 
     for item, product, variant in rows:
+        is_available = is_marketplace_product_visible(db, product.id)
         stock = (
             variant.stock_quantity
             if variant
             else product.stock_quantity
-        )
+        ) if is_available else 0
 
-        subtotal = round(float(product.price) * item.quantity, 2)
+        subtotal = (
+            round(float(product.price) * item.quantity, 2)
+            if is_available
+            else 0
+        )
         total += subtotal
 
         items.append({
@@ -141,6 +150,7 @@ def view_cart(
             "quantity": item.quantity,
             "stock_quantity": stock,
             "subtotal": subtotal,
+            "is_available": is_available,
         })
 
     db.commit()
