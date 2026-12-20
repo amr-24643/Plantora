@@ -26,6 +26,23 @@ import SellerPortal from "./SellerPortal";
 import SellerAdminPanel from "./SellerAdminPanel";
 
 const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+const AUTH_TOKEN_KEY = "plantora_token";
+// Keep existing browser sessions valid while migrating to the Plantora key.
+const LEGACY_AUTH_TOKEN_KEY = "shopsphere_token";
+
+const getStoredAuthToken = () =>
+  localStorage.getItem(AUTH_TOKEN_KEY) ??
+  localStorage.getItem(LEGACY_AUTH_TOKEN_KEY);
+
+const storeAuthToken = (token: string) => {
+  localStorage.setItem(AUTH_TOKEN_KEY, token);
+  localStorage.removeItem(LEGACY_AUTH_TOKEN_KEY);
+};
+
+const clearAuthToken = () => {
+  localStorage.removeItem(AUTH_TOKEN_KEY);
+  localStorage.removeItem(LEGACY_AUTH_TOKEN_KEY);
+};
 
 interface ProductVariant {
   id: number;
@@ -297,7 +314,7 @@ function App() {
   );
 
   const refreshProducts = async () => {
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
     const response = await fetch(`${API}/api/products`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
@@ -399,7 +416,7 @@ function App() {
   };
 
   const loadOrders = async () => {
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
 
     if (!token) {
       setOrdersError("Please log in to view your orders.");
@@ -431,7 +448,7 @@ function App() {
   };
 
   const loadAdminOrders = async () => {
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
 
     if (!token) {
       setAdminOrdersError("Please log in again.");
@@ -463,7 +480,7 @@ function App() {
   };
 
   const loadInventory = async () => {
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
 
     if (!token) {
       setInventoryError("Please log in again.");
@@ -516,7 +533,7 @@ function App() {
   };
 
   const updateStock = async (productId: number) => {
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
 
     if (!token) {
       setInventoryError("Please log in again.");
@@ -577,7 +594,7 @@ function App() {
     productId: number
   ) => {
     event.preventDefault();
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
     const colourName = variantColourName.trim();
     const sizeName = variantSizeName.trim();
     const stockQuantity = Number(variantInitialStock);
@@ -656,7 +673,7 @@ function App() {
   };
 
   const updateVariantStock = async (variant: ProductVariant) => {
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
     const rawQuantity = variantStockInputs[variant.id];
     const stockQuantity = Number(rawQuantity ?? variant.stock_quantity);
 
@@ -721,7 +738,7 @@ function App() {
     orderId: number,
     newStatus: string
   ) => {
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
 
     if (!token) {
       setAdminOrdersError("Please log in again.");
@@ -807,7 +824,7 @@ function App() {
     setSelectedProduct(null);
     setOrderConfirmation(null);
     setMobileMenuOpen(false);
-    if (!user || !localStorage.getItem("shopsphere_token")) {
+    if (!user || !getStoredAuthToken()) {
       setSellerAfterLogin(true);
       setShowSellerPortal(false);
       setShowAuth(true);
@@ -830,7 +847,7 @@ function App() {
     setOrderConfirmation(null);
     setShowWishlist(true);
     setMobileMenuOpen(false);
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
     if (token && user) {
       try {
         await loadWishlist(token);
@@ -848,7 +865,7 @@ function App() {
   };
 
   const toggleWishlist = async (product: Product) => {
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
     if (!user || !token) {
       setShowAuth(true);
       setAuthMode("login");
@@ -881,7 +898,8 @@ function App() {
   };
 
   useEffect(() => {
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
+    if (token) storeAuthToken(token);
     fetch(`${API}/api/products`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     })
@@ -941,7 +959,7 @@ function App() {
           setShowAuth(false);
         })
         .catch(() => {
-          localStorage.removeItem("shopsphere_token");
+          clearAuthToken();
           setUser(null);
           setCart([]);
           setCartTotal(0);
@@ -957,7 +975,7 @@ function App() {
     buyNow = false,
     quantity = 1
   ) => {
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
 
     if (product.variants?.length && !variantId) {
       setCartError("Please select a size or colour first.");
@@ -1072,7 +1090,7 @@ function App() {
     quantity: number,
     variantId?: number | null
   ) => {
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
 
     if (!token) {
       setCartError("Please log in again.");
@@ -1117,7 +1135,7 @@ function App() {
     productId: number,
     variantId?: number | null
   ) => {
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
 
     if (!token) {
       setCartError("Please log in again.");
@@ -1154,7 +1172,7 @@ function App() {
   };
 
   const handlePlaceOrder = async () => {
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
 
     if (!user || !token) {
       setCartError("Please log in before placing an order.");
@@ -1363,7 +1381,7 @@ function App() {
       const customer: Customer = await profileResponse.json();
 
       // Step 4: Save session and customer.
-      localStorage.setItem("shopsphere_token", token);
+      storeAuthToken(token);
       setUser(customer);
 
       // Step 5: Load the customer's cart.
@@ -1400,7 +1418,7 @@ function App() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem("shopsphere_token");
+    clearAuthToken();
 
     setUser(null);
     setCart([]);
@@ -1448,7 +1466,7 @@ function App() {
     setAdminMessage("");
     setAdminLoading(true);
 
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
 
     if (!token) {
       setAdminError("Please log in again.");
@@ -1533,7 +1551,7 @@ function App() {
     setCategoryError("");
     setCategoryMessage("");
 
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
 
     if (!token) {
       setCategoryError("Please log in again.");
@@ -1596,7 +1614,7 @@ function App() {
       return;
     }
 
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
 
     if (!token) {
       setCategoryError("Please log in again.");
@@ -1673,7 +1691,7 @@ function App() {
       return;
     }
 
-    const token = localStorage.getItem("shopsphere_token");
+    const token = getStoredAuthToken();
 
     if (!token) {
       setAdminError("Please log in again.");
@@ -2004,7 +2022,7 @@ function App() {
               setMobileMenuOpen(false);
               setSelectedProduct(null);
 
-              const token = localStorage.getItem("shopsphere_token");
+              const token = getStoredAuthToken();
 
               if (token && user) {
                 await loadCart(token);
@@ -2481,7 +2499,7 @@ function App() {
 
           <SellerAdminPanel
             api={API}
-            token={localStorage.getItem("shopsphere_token") ?? ""}
+            token={getStoredAuthToken() ?? ""}
           />
 
           <div className="admin-card">
@@ -3236,7 +3254,7 @@ function App() {
       ) : showSellerPortal && user ? (
         <SellerPortal
           api={API}
-          token={localStorage.getItem("shopsphere_token") ?? ""}
+          token={getStoredAuthToken() ?? ""}
           categories={marketplaceCategories}
           onBackToShop={() => {
             setShowSellerPortal(false);

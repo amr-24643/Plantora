@@ -134,6 +134,11 @@ development values in a production deployment. Docker Compose passes
 `DB_HOST=db` and `DB_PORT=5432` to the backend so it can reach PostgreSQL over
 the Compose network.
 
+For an existing installation, keep its current `.env` values instead of
+replacing them from the example. In particular, preserve the configured
+`POSTGRES_DB` value so it continues to match the database already stored in the
+existing PostgreSQL volume.
+
 Build and start the services:
 
 ```sh
@@ -170,7 +175,9 @@ PostgreSQL is published on port `5432` and Redis on port `6379`.
 ## Database and image storage
 
 - PostgreSQL data is stored in the Compose named volume
-  `shopsphere_postgres_data`, mounted at PostgreSQL's data directory.
+  `shopsphere_postgres_data`, mounted at PostgreSQL's data directory. This
+  established volume name is intentionally retained for compatibility with
+  existing installations.
 - Uploaded product and seller images are stored under `/app/uploads` in the
   backend container. The named volume `plantora_uploads` keeps these files
   available across container recreation; the API serves them from `/uploads`.
@@ -184,6 +191,9 @@ PostgreSQL is published on port `5432` and Redis on port `6379`.
   existing installation, review
   [`backend/migrations/README.md`](backend/migrations/README.md) and make a
   database backup before applying schema changes.
+- Compose container identifiers are configured with the `plantora-` prefix;
+  the names take effect when services are recreated. The Compose project
+  identity and the `shopsphere_postgres_data` volume name are unchanged.
 
 ## Testing and quality checks
 
@@ -242,3 +252,100 @@ its volumes.
   production deployments.
 - Add a managed migration workflow, production secret management, HTTPS
   termination, and centralized monitoring and logs.
+
+## Cloud & DevOps Roadmap
+
+The following tools describe a planned engineering roadmap, not the current
+deployment:
+
+- **CI/CD:** Jenkins and GitHub Actions for automated build, test, and release
+  workflows.
+- **Containerization and orchestration:** Docker and Docker Compose are
+  implemented for local services; Kubernetes and Helm are planned for
+  orchestrated deployments.
+- **Cloud:** AWS EC2, ECR, EKS, S3, and IAM are planned building blocks.
+- **Infrastructure as Code:** Terraform is planned to define and manage cloud
+  resources.
+- **Configuration management:** Ansible is planned for host or service
+  configuration where needed.
+- **Monitoring:** Prometheus and Grafana are planned for metrics and
+  dashboards.
+- **Code quality:** SonarQube is planned for automated code analysis.
+- **Container security:** Trivy is planned to scan container images before
+  publication and deployment.
+- **Logging:** The ELK Stack is planned for centralized log collection and
+  search.
+
+## Planned CI/CD Architecture
+
+This diagram represents a target workflow. Jenkins and GitHub Actions are
+alternatives under consideration; neither pipeline is currently configured.
+
+```mermaid
+flowchart LR
+    GitHub["GitHub repository"]
+    CI["Jenkins or GitHub Actions<br/>(planned)"]
+    BuildTest["Build and Test<br/>(planned)"]
+    Sonar["SonarQube analysis<br/>(planned)"]
+    Docker["Docker image build<br/>(planned pipeline step)"]
+    Trivy["Trivy image scan<br/>(planned)"]
+    ECR["Amazon ECR<br/>(planned registry)"]
+    EKS["Kubernetes deployment on Amazon EKS<br/>via Helm (planned)"]
+    Metrics["Prometheus and Grafana<br/>(planned monitoring)"]
+    Logs["ELK Stack<br/>(planned logging)"]
+
+    GitHub --> CI --> BuildTest --> Sonar --> Docker --> Trivy --> ECR --> EKS
+    EKS --> Metrics
+    EKS --> Logs
+```
+
+## Implementation Status
+
+Status below is based on the code and deployment files in this repository.
+Planned items have not been presented as implemented or tested.
+
+### Implemented and verified in the repository
+
+- React, TypeScript, Vite, and CSS frontend.
+- Python/FastAPI backend with SQLAlchemy and PostgreSQL integration.
+- Docker and Docker Compose services for the frontend, backend, PostgreSQL,
+  and Redis.
+- Nginx serving the built frontend; PostgreSQL and uploaded images use named
+  Docker volumes.
+- Buyer, seller, and administrator application workflows documented above.
+
+Redis is provisioned by Compose, but the backend does not currently connect to
+it.
+
+### Planned; not yet implemented or tested
+
+- Jenkins or GitHub Actions CI/CD workflows.
+- Kubernetes, Helm, and deployment to Amazon EKS.
+- AWS EC2, ECR, S3, and IAM infrastructure.
+- Terraform and Ansible automation.
+- SonarQube analysis, Trivy container scanning, Prometheus/Grafana monitoring,
+  and ELK-based logging.
+
+## Future Deployment Architecture
+
+The intended AWS deployment would promote the existing application containers
+through a secure, automated delivery pipeline:
+
+1. A GitHub change would trigger Jenkins or GitHub Actions to run the frontend
+   build and lint checks and the backend test suite.
+2. SonarQube analysis and a Trivy scan would gate publication of the built
+   frontend and FastAPI container images to Amazon ECR.
+3. Terraform would define AWS infrastructure and IAM permissions. Ansible
+   could configure supporting hosts or services where required.
+4. Amazon EKS would run the application workloads, with Helm charts managing
+   Kubernetes releases. EC2-backed worker capacity is a possible compute
+   option; the final topology remains to be designed.
+5. Amazon S3 is a planned target for uploaded media. The current application
+   instead stores images in the local `plantora_uploads` Docker volume, so S3
+   would require an application storage integration.
+6. Prometheus and Grafana would provide metrics and dashboards, while the ELK
+   Stack would centralize application and infrastructure logs.
+
+The production PostgreSQL hosting approach, network topology, DNS names, and
+deployment URLs have not been configured in this repository. The current
+Docker Compose URLs describe local development only.
