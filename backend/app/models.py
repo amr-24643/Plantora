@@ -6,6 +6,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     DateTime,
+    CheckConstraint,
 )
 from sqlalchemy.sql import func
 
@@ -44,6 +45,13 @@ class Product(Base):
 
 class ProductVariant(Base):
     __tablename__ = "product_variants"
+    __table_args__ = (
+        CheckConstraint(
+            "((colour_name IS NULL) = (colour_hex IS NULL)) "
+            "AND (colour_name IS NOT NULL OR size_name IS NOT NULL)",
+            name="ck_product_variant_has_valid_option",
+        ),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
 
@@ -54,8 +62,9 @@ class ProductVariant(Base):
         index=True,
     )
 
-    colour_name = Column(String(50), nullable=False)
-    colour_hex = Column(String(7), nullable=False, default="#808080")
+    colour_name = Column(String(50), nullable=True)
+    colour_hex = Column(String(7), nullable=True)
+    size_name = Column(String(50), nullable=True)
     stock_quantity = Column(Integer, nullable=False, default=0)
 
 

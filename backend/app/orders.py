@@ -96,7 +96,7 @@ def place_order(
                     status_code=409,
                     detail=(
                         f"Please remove {product.name} from your cart "
-                        "and select a colour before checkout."
+                        "and select a product option before checkout."
                     )
                 )
 
@@ -114,22 +114,29 @@ def place_order(
                 if not variant:
                     raise HTTPException(
                         status_code=404,
-                        detail=f"Selected colour for {product.name} not found"
+                        detail=f"Selected option for {product.name} not found"
                     )
 
                 available_stock = variant.stock_quantity
-                colour_name = variant.colour_name
+                option_description = ", ".join(
+                    option
+                    for option in (
+                        f"colour {variant.colour_name}" if variant.colour_name else None,
+                        f"size {variant.size_name}" if variant.size_name else None,
+                    )
+                    if option
+                )
 
             else:
                 available_stock = product.stock_quantity
-                colour_name = None
+                option_description = ""
 
             if item.quantity > available_stock:
                 raise HTTPException(
                     status_code=409,
                     detail=(
                         f"Insufficient stock for {product.name}"
-                        + (f" ({colour_name})" if colour_name else "")
+                        + (f" ({option_description})" if option_description else "")
                         + f". Available: {available_stock}, "
                         f"requested: {item.quantity}"
                     )
@@ -258,6 +265,7 @@ def get_my_orders(
                 "colour_hex": (
                     variant.colour_hex if variant else None
                 ),
+                "size_name": variant.size_name if variant else None,
                 "quantity": item.quantity,
                 "price": item.price
             })

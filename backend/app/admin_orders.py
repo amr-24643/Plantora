@@ -70,6 +70,7 @@ def get_all_orders(
                 "colour_hex": (
                     variant.colour_hex if variant else None
                 ),
+                "size_name": variant.size_name if variant else None,
                 "quantity": item.quantity,
                 "price": item.price
             })

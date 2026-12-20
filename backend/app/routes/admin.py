@@ -1,7 +1,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from ..database import get_db
 from ..models import (
@@ -41,15 +41,51 @@ class StockUpdate(BaseModel):
 
 
 class VariantCreate(BaseModel):
-    colour_name: str = Field(min_length=1, max_length=50)
-    colour_hex: str = Field(default="#808080", pattern=r"^#[0-9A-Fa-f]{6}$")
+    colour_name: str | None = Field(default=None, min_length=1, max_length=50)
+    colour_hex: str | None = Field(
+        default=None, pattern=r"^#[0-9A-Fa-f]{6}$"
+    )
+    size_name: str | None = Field(default=None, min_length=1, max_length=50)
     stock_quantity: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def validate_options(self):
+        self.colour_name = self.colour_name.strip() if self.colour_name else None
+        self.size_name = self.size_name.strip() if self.size_name else None
+
+        if not self.colour_name and not self.size_name:
+            raise ValueError("Provide a colour, a size, or both.")
+
+        if self.colour_name and not self.colour_hex:
+            self.colour_hex = "#808080"
+        elif not self.colour_name:
+            self.colour_hex = None
+
+        return self
 
 
 class VariantUpdate(BaseModel):
-    colour_name: str = Field(min_length=1, max_length=50)
-    colour_hex: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
+    colour_name: str | None = Field(default=None, min_length=1, max_length=50)
+    colour_hex: str | None = Field(
+        default=None, pattern=r"^#[0-9A-Fa-f]{6}$"
+    )
+    size_name: str | None = Field(default=None, min_length=1, max_length=50)
     stock_quantity: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def validate_options(self):
+        self.colour_name = self.colour_name.strip() if self.colour_name else None
+        self.size_name = self.size_name.strip() if self.size_name else None
+
+        if not self.colour_name and not self.size_name:
+            raise ValueError("Provide a colour, a size, or both.")
+
+        if self.colour_name and not self.colour_hex:
+            self.colour_hex = "#808080"
+        elif not self.colour_name:
+            self.colour_hex = None
+
+        return self
 
 
 class ProductImageCreate(BaseModel):
@@ -132,6 +168,35 @@ def add_product(
     }
 
 
+def find_matching_variant(
+    db: Session,
+    product_id: int,
+    colour_name: str | None,
+    size_name: str | None,
+    exclude_variant_id: int | None = None,
+):
+    query = db.query(ProductVariant).filter(
+        ProductVariant.product_id == product_id
+    )
+
+    if colour_name:
+        query = query.filter(
+            ProductVariant.colour_name.ilike(colour_name)
+        )
+    else:
+        query = query.filter(ProductVariant.colour_name.is_(None))
+
+    if size_name:
+        query = query.filter(ProductVariant.size_name.ilike(size_name))
+    else:
+        query = query.filter(ProductVariant.size_name.is_(None))
+
+    if exclude_variant_id is not None:
+        query = query.filter(ProductVariant.id != exclude_variant_id)
+
+    return query.first()
+
+
 @router.put("/products/{product_id}")
 def update_product(
     product_id: int,
@@ -196,7 +261,7 @@ def update_product_stock(
     if has_variants:
         raise HTTPException(
             status_code=400,
-            detail="Update stock separately for each product colour."
+            detail="Update stock separately for each product option."
         )
 
     product.stock_quantity = stock_data.stock_quantity
@@ -244,6 +309,7 @@ def get_inventory(
                     "id": v.id,
                     "colour_name": v.colour_name,
                     "colour_hex": v.colour_hex,
+                    "size_name": v.size_name,
                     "stock_quantity": v.stock_quantity,
                 }
                 for v in variants
@@ -290,6 +356,7 @@ def get_product_variants(
             "product_id": v.product_id,
             "colour_name": v.colour_name,
             "colour_hex": v.colour_hex,
+            "size_name": v.size_name,
             "stock_quantity": v.stock_quantity,
         }
         for v in variants
@@ -305,18 +372,24 @@ def add_product_variant(
 ):
     get_product_or_404(db, product_id)
 
-    existing = db.query(ProductVariant).filter(
-        ProductVariant.product_id == product_id,
-        ProductVariant.colour_name.ilike(variant_data.colour_name.strip())
-    ).first()
+    existing = find_matching_variant(
+        db,
+        product_id,
+        variant_data.colour_name,
+        variant_data.size_name,
+    )
 
     if existing:
-        raise HTTPException(status_code=400, detail="This colour already exists")
+        raise HTTPException(
+            status_code=400,
+            detail="This product option already exists.",
+        )
 
     variant = ProductVariant(
         product_id=product_id,
-        colour_name=variant_data.colour_name.strip(),
+        colour_name=variant_data.colour_name,
         colour_hex=variant_data.colour_hex,
+        size_name=variant_data.size_name,
         stock_quantity=variant_data.stock_quantity,
     )
 
@@ -329,12 +402,13 @@ def add_product_variant(
     db.refresh(variant)
 
     return {
-        "message": "Product colour added successfully",
+        "message": "Product option added successfully",
         "variant": {
             "id": variant.id,
             "product_id": variant.product_id,
             "colour_name": variant.colour_name,
             "colour_hex": variant.colour_hex,
+            "size_name": variant.size_name,
             "stock_quantity": variant.stock_quantity,
         }
     }
@@ -352,19 +426,25 @@ def update_product_variant(
     ).first()
 
     if not variant:
-        raise HTTPException(status_code=404, detail="Colour variant not found")
+        raise HTTPException(status_code=404, detail="Product option not found")
 
-    duplicate = db.query(ProductVariant).filter(
-        ProductVariant.product_id == variant.product_id,
-        ProductVariant.id != variant_id,
-        ProductVariant.colour_name.ilike(variant_data.colour_name.strip())
-    ).first()
+    duplicate = find_matching_variant(
+        db,
+        variant.product_id,
+        variant_data.colour_name,
+        variant_data.size_name,
+        exclude_variant_id=variant_id,
+    )
 
     if duplicate:
-        raise HTTPException(status_code=400, detail="This colour already exists")
+        raise HTTPException(
+            status_code=400,
+            detail="This product option already exists.",
+        )
 
-    variant.colour_name = variant_data.colour_name.strip()
+    variant.colour_name = variant_data.colour_name
     variant.colour_hex = variant_data.colour_hex
+    variant.size_name = variant_data.size_name
     variant.stock_quantity = variant_data.stock_quantity
 
     update_product_total_stock(db, variant.product_id)
@@ -373,12 +453,13 @@ def update_product_variant(
     db.refresh(variant)
 
     return {
-        "message": "Colour variant updated successfully",
+        "message": "Product option updated successfully",
         "variant": {
             "id": variant.id,
             "product_id": variant.product_id,
             "colour_name": variant.colour_name,
             "colour_hex": variant.colour_hex,
+            "size_name": variant.size_name,
             "stock_quantity": variant.stock_quantity,
         }
     }
@@ -395,7 +476,7 @@ def delete_product_variant(
     ).first()
 
     if not variant:
-        raise HTTPException(status_code=404, detail="Colour variant not found")
+        raise HTTPException(status_code=404, detail="Product option not found")
 
     # Keep cart and order history references valid.
     in_cart = db.query(CartItem).filter(
@@ -409,7 +490,7 @@ def delete_product_variant(
     if in_cart or in_orders:
         raise HTTPException(
             status_code=409,
-            detail="This colour is used in a cart or order and cannot be deleted."
+            detail="This product option is used in a cart or order and cannot be deleted."
         )
 
     product_id = variant.product_id
@@ -420,7 +501,7 @@ def delete_product_variant(
 
     db.commit()
 
-    return {"message": "Colour variant deleted successfully"}
+    return {"message": "Product option deleted successfully"}
 
 
 # PRODUCT IMAGE MANAGEMENT

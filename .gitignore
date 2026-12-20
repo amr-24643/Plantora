@@ -26,3 +26,10 @@ dist/
 Thumbs.db
 # Local backup files
 frontend/src/App-old.css
+# Local project backups
+backups/
+*.before-product-details
+
+# Local project backups
+backups/
+*.before-product-details

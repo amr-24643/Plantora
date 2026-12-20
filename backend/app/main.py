@@ -147,6 +147,7 @@ def get_products():
                     "product_id": variant.product_id,
                     "colour_name": variant.colour_name,
                     "colour_hex": variant.colour_hex,
+                    "size_name": variant.size_name,
                     "stock_quantity": variant.stock_quantity,
                 }
                 for variant in variants

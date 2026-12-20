@@ -52,7 +52,7 @@ def get_selected_variant(
     if variants_exist and variant_id is None:
         raise HTTPException(
             status_code=400,
-            detail="Please select a product colour first."
+            detail="Please select a product option first."
         )
 
     if variant_id is None:
@@ -71,7 +71,7 @@ def get_selected_variant(
     if not variant:
         raise HTTPException(
             status_code=404,
-            detail="Selected product colour not found."
+            detail="Selected product option not found."
         )
 
     return variant
@@ -136,6 +136,7 @@ def view_cart(
             "name": product.name,
             "colour_name": variant.colour_name if variant else None,
             "colour_hex": variant.colour_hex if variant else None,
+            "size_name": variant.size_name if variant else None,
             "price": product.price,
             "quantity": item.quantity,
             "stock_quantity": stock,
@@ -177,7 +178,7 @@ def add_to_cart(
     if stock <= 0:
         raise HTTPException(
             status_code=409,
-            detail="This product colour is out of stock."
+            detail="This product option is out of stock."
             if variant
             else "This product is out of stock."
         )
@@ -194,11 +195,19 @@ def add_to_cart(
     current_quantity = cart_item.quantity if cart_item else 0
 
     if current_quantity + 1 > stock:
+        option_description = ", ".join(
+            option
+            for option in (
+                f"colour {variant.colour_name}" if variant and variant.colour_name else None,
+                f"size {variant.size_name}" if variant and variant.size_name else None,
+            )
+            if option
+        )
         raise HTTPException(
             status_code=409,
             detail=(
                 f"Only {stock} unit(s) of {product.name}"
-                + (f" in {variant.colour_name}" if variant else "")
+                + (f" ({option_description})" if option_description else "")
                 + f" are available. Your cart already contains "
                 f"{current_quantity}."
             ),
